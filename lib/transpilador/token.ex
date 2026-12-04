@@ -61,6 +61,21 @@ defmodule Transpilador.Token do
           | :range
           | :pin
           | :default
+          | :true
+          | :false
+          | :nil
+          | :when
+          | :and
+          | :or
+          | :not
+          | :in
+          | :fn
+          | :do
+          | :end
+          | :catch
+          | :rescue
+          | :after
+          | :else
 
   @type t :: %__MODULE__{
           type: type(),

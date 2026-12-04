@@ -59,4 +59,42 @@ defmodule Transpilador.LexerTest do
              %Token{type: :eof}
            ] = Lexer.tokenize("[]{};")
   end
+
+  test "reconhece um identificador" do
+    assert [
+             %Token{type: :identifier, lexeme: "idade", literal: nil, line: 1, column: 1},
+             %Token{type: :eof, column: 6}
+           ] = Lexer.tokenize("idade")
+  end
+
+  test "identificador com underscore e numeros" do
+    assert [
+             %Token{type: :identifier, lexeme: "foo_bar2"},
+             %Token{type: :eof}
+           ] = Lexer.tokenize("foo_bar2")
+  end
+
+  test "underscore sozinho e identificador" do
+    assert [%Token{type: :identifier, lexeme: "_"}, %Token{type: :eof}] =
+             Lexer.tokenize("_")
+  end
+
+  test "apenas as palavras reservadas sao reclassificadas" do
+    assert [
+             %Token{type: :identifier, lexeme: "def"},
+             %Token{type: :identifier, lexeme: "soma"},
+             %Token{type: :do, lexeme: "do"},
+             %Token{type: :end, lexeme: "end"},
+             %Token{type: :eof}
+           ] = Lexer.tokenize("def soma do end")
+  end
+
+  test "true, false e nil viram tipos proprios" do
+    assert [
+             %Token{type: :true},
+             %Token{type: :false},
+             %Token{type: :nil},
+             %Token{type: :eof}
+           ] = Lexer.tokenize("true false nil")
+  end
 end

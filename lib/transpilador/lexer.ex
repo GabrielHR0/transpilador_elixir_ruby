@@ -23,6 +23,25 @@ defmodule Transpilador.Lexer do
     ?% => :percent
   }
 
+  #Palavras reservadas da linguagem (doc Syntax reference)
+  @keywords %{
+    "true" => :true,
+    "false" => :false,
+    "nil" => :nil,
+    "when" => :when,
+    "and" => :and,
+    "or" => :or,
+    "not" => :not,
+    "in" => :in,
+    "fn" => :fn,
+    "do" => :do,
+    "end" => :end,
+    "catch" => :catch,
+    "rescue" => :rescue,
+    "after" => :after,
+    "else" => :else
+  }
+
   def tokenize(source) when is_binary(source) do
     scan(source, 1, 1, [])
   end
@@ -231,6 +250,17 @@ defmodule Transpilador.Lexer do
     token = Token.new(:integer, lexeme, String.to_integer(lexeme), line, col)
     scan(leftover, line, col + String.length(lexeme), [token | acc])
   end
+
+  #Identificador: comeca com letra ou _
+  defp scan(<<c::utf8, _::binary>> = source, line, col, acc)
+       when c in ?a..?z or c in ?A..?Z or c == ?_ do
+    {lexeme, leftover} = take_while(source, &ident_char?/1, [])
+    type = Map.get(@keywords, lexeme, :identifier)
+    token = Token.new(type, lexeme, nil, line, col)
+    scan(leftover, line, col + String.length(lexeme), [token | acc])
+  end
+
+  defp ident_char?(c), do: c in ?a..?z or c in ?A..?Z or c in ?0..?9 or c == ?_
 
   defp take_while(<<c::utf8, rest::binary>>, fun, acc) do
     if fun.(c) do
