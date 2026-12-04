@@ -23,6 +23,18 @@ defmodule Transpilador.Lexer do
     ?% => :percent
   }
 
+  # Delimitadores de sigil e seus fechamentos (pareados) ou si mesmos (simetricos)
+  @sigil_delims %{
+    ?/ => ?/,
+    ?| => ?|,
+    ?" => ?",
+    ?' => ?',
+    ?( => ?),
+    ?[ => ?],
+    ?{ => ?},
+    ?< => ?>
+  }
+
   # Palavras reservadas da linguagem (doc Syntax reference)
   @keywords %{
     "true" => true,
@@ -150,6 +162,17 @@ defmodule Transpilador.Lexer do
       end
 
     scan(leftover, line, col + size, [Token.new(type, lexeme, nil, line, col) | acc])
+  end
+
+  # Sigil: ~r/.../, ~w[...], ~s"...", etc.
+  defp scan(<<?~, name, delimiter, rest::binary>>, line, col, acc)
+       when (name in ?a..?z or name in ?A..?Z) and is_map_key(@sigil_delims, delimiter) do
+    close = Map.fetch!(@sigil_delims, delimiter)
+    {content, leftover, sig_line, sig_col} = take_sigil(rest, delimiter, close, line, col + 3)
+    {modifiers, leftover2, mod_col} = take_modifiers(leftover, [], sig_col)
+    lexeme = <<?~, name, delimiter>> <> content <> <<close>> <> modifiers
+    token = Token.new(:sigil, lexeme, content, line, col)
+    scan(leftover2, sig_line, mod_col, [token | acc])
   end
 
   # Operadores que comecam com ~
@@ -283,11 +306,14 @@ defmodule Transpilador.Lexer do
     scan(rest, line, col + 2, [token | acc])
   end
 
-  # String: "..." com escapes e multiplas linhas
+  # String: "..." com escapes, multiplas linhas e interpolacao (#{...})
   defp scan(<<?", rest::binary>>, line, col, acc) do
-    {content, leftover, new_line, new_col} = take_string(rest, [], line, col + 1)
-    token = Token.new(:string, "\"" <> content <> "\"", Macro.unescape_string(content), line, col)
-    scan(leftover, new_line, new_col + 1, [token | acc])
+    start = Token.new(:string_start, "\"", nil, line, col)
+
+    {tokens_rev, leftover, new_line, new_col} =
+      scan_string(rest, [], {line, col + 1}, line, col + 1, [start])
+
+    scan(leftover, new_line, new_col, tokens_rev ++ acc)
   end
 
   # Identificador: comeca com letra ou _
@@ -340,24 +366,186 @@ defmodule Transpilador.Lexer do
   defp escape_char(?"), do: 34
   defp escape_char(c), do: c
 
-  defp take_string(<<?", rest::binary>>, acc, line, col) do
-    {acc |> Enum.reverse() |> IO.iodata_to_binary(), rest, line, col}
+  defp scan_string(<<?", rest::binary>>, chunk_rev, chunk_start, line, col, tokens_rev) do
+    tokens_rev = flush_string_part(chunk_rev, chunk_start, tokens_rev)
+    fim = Token.new(:string_end, "\"", nil, line, col)
+    {[fim | tokens_rev], rest, line, col + 1}
   end
 
-  defp take_string(<<?\\, c, rest::binary>>, acc, line, col) do
-    take_string(rest, [<<?\\, c>> | acc], line, col + 2)
+  defp scan_string(<<?#, ?{, rest::binary>>, chunk_rev, chunk_start, line, col, tokens_rev) do
+    tokens_rev = flush_string_part(chunk_rev, chunk_start, tokens_rev)
+    abre = Token.new(:interpolation_start, "\#{", nil, line, col)
+    tokens_rev = [abre | tokens_rev]
+
+    base_col = col + 2
+    {leftover, fim_line, fim_col, fechou?} = find_interp_end(rest, 0, line, base_col)
+    fecho_tamanho = if fechou?, do: 1, else: 0
+    corpo_tamanho = byte_size(rest) - byte_size(leftover) - fecho_tamanho
+    corpo = binary_part(rest, 0, corpo_tamanho)
+
+    tokens_internos =
+      corpo
+      |> tokenize()
+      |> offset_tokens(line, base_col)
+
+    tokens_rev = Enum.reduce(tokens_internos, tokens_rev, fn t, acc -> [t | acc] end)
+    fecha = Token.new(:interpolation_end, "}", nil, fim_line, fim_col - 1)
+    tokens_rev = [fecha | tokens_rev]
+
+    scan_string(leftover, [], {fim_line, fim_col}, fim_line, fim_col, tokens_rev)
   end
 
-  defp take_string(<<?\n, rest::binary>>, acc, line, _col) do
-    take_string(rest, ["\n" | acc], line + 1, 1)
+  defp scan_string(<<?\\, ?\n, rest::binary>>, chunk_rev, chunk_start, line, _col, tokens_rev) do
+    scan_string(rest, [<<?\\, ?\n>> | chunk_rev], chunk_start, line + 1, 1, tokens_rev)
   end
 
-  defp take_string(<<c::utf8, rest::binary>>, acc, line, col) do
-    take_string(rest, [<<c::utf8>> | acc], line, col + 1)
+  defp scan_string(<<?\\, c, rest::binary>>, chunk_rev, chunk_start, line, col, tokens_rev) do
+    scan_string(rest, [<<?\\, c>> | chunk_rev], chunk_start, line, col + 2, tokens_rev)
   end
 
-  defp take_string("", acc, line, col) do
+  defp scan_string(<<?\n, rest::binary>>, chunk_rev, chunk_start, line, _col, tokens_rev) do
+    scan_string(rest, ["\n" | chunk_rev], chunk_start, line + 1, 1, tokens_rev)
+  end
+
+  defp scan_string(<<c::utf8, rest::binary>>, chunk_rev, chunk_start, line, col, tokens_rev) do
+    scan_string(rest, [<<c::utf8>> | chunk_rev], chunk_start, line, col + 1, tokens_rev)
+  end
+
+  defp scan_string("", chunk_rev, chunk_start, line, col, tokens_rev) do
+    tokens_rev = flush_string_part(chunk_rev, chunk_start, tokens_rev)
+    {tokens_rev, "", line, col}
+  end
+
+  defp flush_string_part([], _start, tokens_rev), do: tokens_rev
+
+  defp flush_string_part(chunk_rev, {start_line, start_col}, tokens_rev) do
+    raw = chunk_rev |> Enum.reverse() |> IO.iodata_to_binary()
+    parte = Token.new(:string_part, raw, Macro.unescape_string(raw), start_line, start_col)
+    [parte | tokens_rev]
+  end
+
+  defp offset_tokens(tokens, base_line, base_col) do
+    tokens
+    |> Enum.reject(&(&1.type == :eof))
+    |> Enum.map(fn token ->
+      abs_line = base_line + token.line - 1
+      abs_col = if token.line == 1, do: base_col + token.column - 1, else: token.column
+      %{token | line: abs_line, column: abs_col}
+    end)
+  end
+
+  defp find_interp_end(<<?}, rest::binary>>, 0, line, col) do
+    {rest, line, col + 1, true}
+  end
+
+  defp find_interp_end(<<?}, rest::binary>>, depth, line, col) do
+    find_interp_end(rest, depth - 1, line, col + 1)
+  end
+
+  defp find_interp_end(<<?{, rest::binary>>, depth, line, col) do
+    find_interp_end(rest, depth + 1, line, col + 1)
+  end
+
+  defp find_interp_end(<<?", rest::binary>>, depth, line, col) do
+    {rest2, line2, col2} = skip_double_string(rest, line, col + 1)
+    find_interp_end(rest2, depth, line2, col2)
+  end
+
+  defp find_interp_end(<<?\n, rest::binary>>, depth, line, _col) do
+    find_interp_end(rest, depth, line + 1, 1)
+  end
+
+  defp find_interp_end(<<_c::utf8, rest::binary>>, depth, line, col) do
+    find_interp_end(rest, depth, line, col + 1)
+  end
+
+  defp find_interp_end("", _depth, line, col), do: {"", line, col, false}
+
+  defp skip_double_string(<<?", rest::binary>>, line, col), do: {rest, line, col + 1}
+
+  defp skip_double_string(<<?\\, _c, rest::binary>>, line, col) do
+    skip_double_string(rest, line, col + 2)
+  end
+
+  defp skip_double_string(<<?#, ?{, rest::binary>>, line, col) do
+    {rest2, line2, col2, _fechou?} = find_interp_end(rest, 0, line, col + 2)
+    skip_double_string(rest2, line2, col2)
+  end
+
+  defp skip_double_string(<<?\n, rest::binary>>, line, _col) do
+    skip_double_string(rest, line + 1, 1)
+  end
+
+  defp skip_double_string(<<_c::utf8, rest::binary>>, line, col) do
+    skip_double_string(rest, line, col + 1)
+  end
+
+  defp skip_double_string("", line, col), do: {"", line, col}
+
+  defp take_sigil(rest, open, close, line, col) when open == close do
+    take_sigil_sym(rest, close, [], line, col)
+  end
+
+  defp take_sigil(rest, open, close, line, col) do
+    take_sigil_paired(rest, open, close, 0, [], line, col)
+  end
+
+  defp take_sigil_sym(<<c, rest::binary>>, close, acc, line, col) when c == close do
+    {acc |> Enum.reverse() |> IO.iodata_to_binary(), rest, line, col + 1}
+  end
+
+  defp take_sigil_sym(<<?\\, c, rest::binary>>, close, acc, line, col) do
+    take_sigil_sym(rest, close, [<<?\\, c>> | acc], line, col + 2)
+  end
+
+  defp take_sigil_sym(<<?\n, rest::binary>>, close, acc, line, _col) do
+    take_sigil_sym(rest, close, ["\n" | acc], line + 1, 1)
+  end
+
+  defp take_sigil_sym(<<c::utf8, rest::binary>>, close, acc, line, col) do
+    take_sigil_sym(rest, close, [<<c::utf8>> | acc], line, col + 1)
+  end
+
+  defp take_sigil_sym("", _close, acc, line, col) do
     {acc |> Enum.reverse() |> IO.iodata_to_binary(), "", line, col}
+  end
+
+  defp take_sigil_paired(<<c, rest::binary>>, open, close, depth, acc, line, col)
+       when c == open do
+    take_sigil_paired(rest, open, close, depth + 1, [<<c>> | acc], line, col + 1)
+  end
+
+  defp take_sigil_paired(<<c, rest::binary>>, _open, close, 0, acc, line, col) when c == close do
+    {acc |> Enum.reverse() |> IO.iodata_to_binary(), rest, line, col + 1}
+  end
+
+  defp take_sigil_paired(<<c, rest::binary>>, open, close, depth, acc, line, col)
+       when c == close do
+    take_sigil_paired(rest, open, close, depth - 1, [<<c>> | acc], line, col + 1)
+  end
+
+  defp take_sigil_paired(<<?\\, c, rest::binary>>, open, close, depth, acc, line, col) do
+    take_sigil_paired(rest, open, close, depth, [<<?\\, c>> | acc], line, col + 2)
+  end
+
+  defp take_sigil_paired(<<?\n, rest::binary>>, open, close, depth, acc, line, _col) do
+    take_sigil_paired(rest, open, close, depth, ["\n" | acc], line + 1, 1)
+  end
+
+  defp take_sigil_paired(<<c::utf8, rest::binary>>, open, close, depth, acc, line, col) do
+    take_sigil_paired(rest, open, close, depth, [<<c::utf8>> | acc], line, col + 1)
+  end
+
+  defp take_sigil_paired("", _open, _close, _depth, acc, line, col) do
+    {acc |> Enum.reverse() |> IO.iodata_to_binary(), "", line, col}
+  end
+
+  defp take_modifiers(<<c::utf8, rest::binary>>, acc, col) when c in ?a..?z or c in ?A..?Z do
+    take_modifiers(rest, [c | acc], col + 1)
+  end
+
+  defp take_modifiers(rest, acc, col) do
+    {acc |> Enum.reverse() |> List.to_string(), rest, col}
   end
 
   defp take_while(<<c::utf8, rest::binary>>, fun, acc) do

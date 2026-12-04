@@ -149,12 +149,79 @@ defmodule Transpilador.LexerTest do
   end
 
   test "reconhece string" do
-    assert [%Token{type: :string, lexeme: "\"oi\"", literal: "oi"}, %Token{type: :eof}] =
-             Lexer.tokenize("\"oi\"")
+    assert [
+             %Token{type: :string_start, lexeme: "\""},
+             %Token{type: :string_part, lexeme: "oi", literal: "oi"},
+             %Token{type: :string_end, lexeme: "\""},
+             %Token{type: :eof}
+           ] = Lexer.tokenize("\"oi\"")
   end
 
   test "string com escape" do
-    assert [%Token{type: :string, literal: "a\nb"}, %Token{type: :eof}] =
-             Lexer.tokenize("\"a\\nb\"")
+    assert [
+             %Token{type: :string_start},
+             %Token{type: :string_part, literal: "a\nb"},
+             %Token{type: :string_end},
+             %Token{type: :eof}
+           ] = Lexer.tokenize("\"a\\nb\"")
+  end
+
+  test "string vazia nao tem parte" do
+    assert [
+             %Token{type: :string_start},
+             %Token{type: :string_end},
+             %Token{type: :eof}
+           ] = Lexer.tokenize("\"\"")
+  end
+
+  test "string com interpolacao" do
+    assert [
+             %Token{type: :string_start, column: 1},
+             %Token{type: :string_part, lexeme: "a ", literal: "a ", column: 2},
+             %Token{type: :interpolation_start, lexeme: "\#{", column: 4},
+             %Token{type: :identifier, lexeme: "b", column: 6},
+             %Token{type: :interpolation_end, lexeme: "}", column: 7},
+             %Token{type: :string_part, lexeme: " c", literal: " c", column: 8},
+             %Token{type: :string_end, column: 10},
+             %Token{type: :eof}
+           ] = Lexer.tokenize("\"a \#{b} c\"")
+  end
+
+  test "interpolacao com chaves aninhadas" do
+    assert [
+             %Token{type: :string_start},
+             %Token{type: :interpolation_start},
+             %Token{type: :percent},
+             %Token{type: :left_brace},
+             %Token{type: :identifier, lexeme: "a"},
+             %Token{type: :colon},
+             %Token{type: :integer, literal: 1},
+             %Token{type: :right_brace},
+             %Token{type: :interpolation_end},
+             %Token{type: :string_end},
+             %Token{type: :eof}
+           ] = Lexer.tokenize("\"\#{%{a: 1}}\"")
+  end
+
+  test "reconhece sigil com barra e modificador" do
+    assert [%Token{type: :sigil, lexeme: "~r/foo/i", literal: "foo"}, %Token{type: :eof}] =
+             Lexer.tokenize("~r/foo/i")
+  end
+
+  test "sigil com delimitador pareado e aninhamento" do
+    assert [
+             %Token{type: :sigil, lexeme: "~w[a (b) c]", literal: "a (b) c"},
+             %Token{type: :eof}
+           ] = Lexer.tokenize("~w[a (b) c]")
+  end
+
+  test "sigil com delimitador simetrico" do
+    assert [%Token{type: :sigil, lexeme: "~s|a b|", literal: "a b"}, %Token{type: :eof}] =
+             Lexer.tokenize("~s|a b|")
+  end
+
+  test "~> continua sendo tilde_arrow" do
+    assert [%Token{type: :tilde_arrow, lexeme: "~>"}, %Token{type: :eof}] =
+             Lexer.tokenize("~>")
   end
 end

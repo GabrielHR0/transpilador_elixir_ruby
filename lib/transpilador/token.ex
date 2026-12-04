@@ -7,7 +7,12 @@ defmodule Transpilador.Token do
           :identifier
           | :integer
           | :float
-          | :string
+          | :string_start
+          | :string_part
+          | :string_end
+          | :interpolation_start
+          | :interpolation_end
+          | :sigil
           | :char
           | :atom
           | :eof
