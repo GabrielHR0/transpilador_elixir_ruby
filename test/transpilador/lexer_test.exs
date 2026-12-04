@@ -97,4 +97,25 @@ defmodule Transpilador.LexerTest do
              %Token{type: :eof}
            ] = Lexer.tokenize("true false nil")
   end
+
+  test "reconhece atomos" do
+    assert [
+             %Token{type: :atom, lexeme: ":foo", literal: "foo"},
+             %Token{type: :atom, lexeme: ":bar_baz", literal: "bar_baz"},
+             %Token{type: :eof}
+           ] = Lexer.tokenize(":foo :bar_baz")
+  end
+
+  test "atomo com ? ou ! no final" do
+    assert [
+             %Token{type: :atom, lexeme: ":ok?", literal: "ok?"},
+             %Token{type: :atom, lexeme: ":save!", literal: "save!"},
+             %Token{type: :eof}
+           ] = Lexer.tokenize(":ok? :save!")
+  end
+
+  test "dois pontos continua sendo type_op" do
+    assert [%Token{type: :type_op, lexeme: "::"}, %Token{type: :eof}] =
+             Lexer.tokenize("::")
+  end
 end

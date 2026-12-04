@@ -6,6 +6,7 @@ defmodule Transpilador.Token do
   @type type ::
           :identifier
           | :integer
+          | :atom
           | :eof
           | :plus
           | :minus

@@ -220,9 +220,18 @@ defmodule Transpilador.Lexer do
     scan(leftover, line, col + size, [Token.new(type, lexeme, nil, line, col) | acc])
   end
 
+  #Atomo: ":" seguido de identificador (ex.: :foo, :ok?, :_bar)
+  defp scan(<<?:, c::utf8, _::binary>> = source, line, col, acc)
+       when c in ?a..?z or c in ?A..?Z or c == ?_ do
+    <<?:, rest::binary>> = source
+    {name, leftover} = take_while(rest, &ident_char?/1, [])
+    {name, leftover} = take_atom_suffix(name, leftover)
+    lexeme = ":" <> name
+    token = Token.new(:atom, lexeme, name, line, col)
+    scan(leftover, line, col + String.length(lexeme), [token | acc])
+  end
+
   #Operadores que comecam com :
-  #TODO: ao implementar atomos (:foo), tratar ":" seguido de identificador
-  #antes deste grupo (ou dentro dele), senao ":foo" vira :colon + identificador
   defp scan(<<?:, rest::binary>>, line, col, acc) do
     {type, lexeme, leftover, size} =
       case rest do
@@ -261,6 +270,12 @@ defmodule Transpilador.Lexer do
   end
 
   defp ident_char?(c), do: c in ?a..?z or c in ?A..?Z or c in ?0..?9 or c == ?_
+
+  defp take_atom_suffix(name, <<c, rest::binary>>) when c in [??, ?!] do
+    {name <> <<c>>, rest}
+  end
+
+  defp take_atom_suffix(name, leftover), do: {name, leftover}
 
   defp take_while(<<c::utf8, rest::binary>>, fun, acc) do
     if fun.(c) do
