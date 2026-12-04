@@ -28,18 +28,18 @@ defmodule Transpilador.LexerTest do
 
   test "qubera de linha incrementa a linha e zera a coluna" do
     assert [
-      %Token{type: :integer, lexeme: "1", line: 1, column: 1},
-      %Token{type: :integer, lexeme: "2", line: 2, column: 1},
-      %Token{type: :eof, line: 2, column: 2}
-    ] = Lexer.tokenize("1\n2")
+             %Token{type: :integer, lexeme: "1", line: 1, column: 1},
+             %Token{type: :integer, lexeme: "2", line: 2, column: 1},
+             %Token{type: :eof, line: 2, column: 2}
+           ] = Lexer.tokenize("1\n2")
   end
 
   test "crkf conta como uma quebra de linha so" do
     assert [
-      %Token{type: :integer, lexeme: "1", line: 1, column: 1},
-      %Token{type: :integer, lexeme: "2", line: 2, column: 1},
-      %Token{type: :eof, line: 2, column: 2}
-    ] = Lexer.tokenize("1\r\n2")
+             %Token{type: :integer, lexeme: "1", line: 1, column: 1},
+             %Token{type: :integer, lexeme: "2", line: 2, column: 1},
+             %Token{type: :eof, line: 2, column: 2}
+           ] = Lexer.tokenize("1\r\n2")
   end
 
   test "comentario e ignorado ate o fim da linha" do
@@ -91,9 +91,9 @@ defmodule Transpilador.LexerTest do
 
   test "true, false e nil viram tipos proprios" do
     assert [
-             %Token{type: :true},
-             %Token{type: :false},
-             %Token{type: :nil},
+             %Token{type: true},
+             %Token{type: false},
+             %Token{type: nil},
              %Token{type: :eof}
            ] = Lexer.tokenize("true false nil")
   end
@@ -117,5 +117,44 @@ defmodule Transpilador.LexerTest do
   test "dois pontos continua sendo type_op" do
     assert [%Token{type: :type_op, lexeme: "::"}, %Token{type: :eof}] =
              Lexer.tokenize("::")
+  end
+
+  test "reconhece floats" do
+    assert [%Token{type: :float, lexeme: "1.5", literal: 1.5}, %Token{type: :eof}] =
+             Lexer.tokenize("1.5")
+  end
+
+  test "float com expoente" do
+    assert [%Token{type: :float, lexeme: "1.5e10", literal: 1.5e10}, %Token{type: :eof}] =
+             Lexer.tokenize("1.5e10")
+  end
+
+  test "range nao vira float" do
+    assert [
+             %Token{type: :integer, lexeme: "1"},
+             %Token{type: :range, lexeme: ".."},
+             %Token{type: :integer, lexeme: "2"},
+             %Token{type: :eof}
+           ] = Lexer.tokenize("1..2")
+  end
+
+  test "reconhece char literal" do
+    assert [%Token{type: :char, lexeme: "?a", literal: 97}, %Token{type: :eof}] =
+             Lexer.tokenize("?a")
+  end
+
+  test "char literal com escape" do
+    assert [%Token{type: :char, lexeme: "?\\n", literal: 10}, %Token{type: :eof}] =
+             Lexer.tokenize("?\\n")
+  end
+
+  test "reconhece string" do
+    assert [%Token{type: :string, lexeme: "\"oi\"", literal: "oi"}, %Token{type: :eof}] =
+             Lexer.tokenize("\"oi\"")
+  end
+
+  test "string com escape" do
+    assert [%Token{type: :string, literal: "a\nb"}, %Token{type: :eof}] =
+             Lexer.tokenize("\"a\\nb\"")
   end
 end

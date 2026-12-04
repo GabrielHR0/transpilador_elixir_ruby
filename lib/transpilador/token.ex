@@ -6,6 +6,9 @@ defmodule Transpilador.Token do
   @type type ::
           :identifier
           | :integer
+          | :float
+          | :string
+          | :char
           | :atom
           | :eof
           | :plus
@@ -62,9 +65,9 @@ defmodule Transpilador.Token do
           | :range
           | :pin
           | :default
-          | :true
-          | :false
-          | :nil
+          | true
+          | false
+          | nil
           | :when
           | :and
           | :or
