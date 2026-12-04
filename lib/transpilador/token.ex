@@ -12,7 +12,9 @@ defmodule Transpilador.Token do
           | :string_end
           | :interpolation_start
           | :interpolation_end
-          | :sigil
+          | :sigil_start
+          | :sigil_part
+          | :sigil_end
           | :char
           | :atom
           | :eof

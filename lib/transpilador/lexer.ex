@@ -164,15 +164,11 @@ defmodule Transpilador.Lexer do
     scan(leftover, line, col + size, [Token.new(type, lexeme, nil, line, col) | acc])
   end
 
-  # Sigil: ~r/.../, ~w[...], ~s"...", etc.
+  # Sigil: ~r/.../, ~w[...], ~s"...", heredocs e interpolacao (minusculas)
   defp scan(<<?~, name, delimiter, rest::binary>>, line, col, acc)
        when (name in ?a..?z or name in ?A..?Z) and is_map_key(@sigil_delims, delimiter) do
-    close = Map.fetch!(@sigil_delims, delimiter)
-    {content, leftover, sig_line, sig_col} = take_sigil(rest, delimiter, close, line, col + 3)
-    {modifiers, leftover2, mod_col} = take_modifiers(leftover, [], sig_col)
-    lexeme = <<?~, name, delimiter>> <> content <> <<close>> <> modifiers
-    token = Token.new(:sigil, lexeme, content, line, col)
-    scan(leftover2, sig_line, mod_col, [token | acc])
+    {tokens_rev, leftover, new_line, new_col} = scan_sigil(rest, name, delimiter, line, col, [])
+    scan(leftover, new_line, new_col, tokens_rev ++ acc)
   end
 
   # Operadores que comecam com ~
@@ -320,12 +316,19 @@ defmodule Transpilador.Lexer do
   defp scan(<<c::utf8, _::binary>> = source, line, col, acc)
        when c in ?a..?z or c in ?A..?Z or c == ?_ do
     {lexeme, leftover} = take_while(source, &ident_char?/1, [])
+    {lexeme, leftover} = take_ident_suffix(lexeme, leftover)
     type = Map.get(@keywords, lexeme, :identifier)
     token = Token.new(type, lexeme, nil, line, col)
     scan(leftover, line, col + String.length(lexeme), [token | acc])
   end
 
   defp ident_char?(c), do: c in ?a..?z or c in ?A..?Z or c in ?0..?9 or c == ?_
+
+  # Identificadores podem terminar em ? ou ! (ex.: valido?, salvar!)
+  defp take_ident_suffix(name, <<?!, ?=, _::binary>> = leftover), do: {name, leftover}
+  defp take_ident_suffix(name, <<??, rest::binary>>), do: {name <> "?", rest}
+  defp take_ident_suffix(name, <<?!, rest::binary>>), do: {name <> "!", rest}
+  defp take_ident_suffix(name, leftover), do: {name, leftover}
 
   defp take_atom_suffix(name, <<c, rest::binary>>) when c in [??, ?!] do
     {name <> <<c>>, rest}
@@ -482,62 +485,401 @@ defmodule Transpilador.Lexer do
 
   defp skip_double_string("", line, col), do: {"", line, col}
 
-  defp take_sigil(rest, open, close, line, col) when open == close do
-    take_sigil_sym(rest, close, [], line, col)
+  defp scan_sigil(rest, name, delimiter, line, col, tokens_rev) do
+    triple = <<delimiter, delimiter, delimiter>>
+
+    if delimiter in [?", ?'] and String.starts_with?(rest, <<delimiter, delimiter>>) do
+      <<_::binary-size(2), body::binary>> = rest
+      start = Token.new(:sigil_start, <<?~, name>> <> triple, nil, line, col)
+
+      sigil_loop_heredoc(body, delimiter, name, [], {line, col + 5}, line, col + 5, [
+        start | tokens_rev
+      ])
+    else
+      close = Map.fetch!(@sigil_delims, delimiter)
+      paired? = close != delimiter
+      start = Token.new(:sigil_start, <<?~, name, delimiter>>, nil, line, col)
+
+      sigil_loop(rest, delimiter, close, paired?, 0, name, [], {line, col + 3}, line, col + 3, [
+        start | tokens_rev
+      ])
+    end
   end
 
-  defp take_sigil(rest, open, close, line, col) do
-    take_sigil_paired(rest, open, close, 0, [], line, col)
-  end
-
-  defp take_sigil_sym(<<c, rest::binary>>, close, acc, line, col) when c == close do
-    {acc |> Enum.reverse() |> IO.iodata_to_binary(), rest, line, col + 1}
-  end
-
-  defp take_sigil_sym(<<?\\, c, rest::binary>>, close, acc, line, col) do
-    take_sigil_sym(rest, close, [<<?\\, c>> | acc], line, col + 2)
-  end
-
-  defp take_sigil_sym(<<?\n, rest::binary>>, close, acc, line, _col) do
-    take_sigil_sym(rest, close, ["\n" | acc], line + 1, 1)
-  end
-
-  defp take_sigil_sym(<<c::utf8, rest::binary>>, close, acc, line, col) do
-    take_sigil_sym(rest, close, [<<c::utf8>> | acc], line, col + 1)
-  end
-
-  defp take_sigil_sym("", _close, acc, line, col) do
-    {acc |> Enum.reverse() |> IO.iodata_to_binary(), "", line, col}
-  end
-
-  defp take_sigil_paired(<<c, rest::binary>>, open, close, depth, acc, line, col)
-       when c == open do
-    take_sigil_paired(rest, open, close, depth + 1, [<<c>> | acc], line, col + 1)
-  end
-
-  defp take_sigil_paired(<<c, rest::binary>>, _open, close, 0, acc, line, col) when c == close do
-    {acc |> Enum.reverse() |> IO.iodata_to_binary(), rest, line, col + 1}
-  end
-
-  defp take_sigil_paired(<<c, rest::binary>>, open, close, depth, acc, line, col)
+  defp sigil_loop(
+         <<c::utf8, rest::binary>>,
+         _open,
+         close,
+         true,
+         0,
+         _name,
+         chunk_rev,
+         chunk_start,
+         line,
+         col,
+         tokens_rev
+       )
        when c == close do
-    take_sigil_paired(rest, open, close, depth - 1, [<<c>> | acc], line, col + 1)
+    sigil_finish(rest, c, chunk_rev, chunk_start, line, col, tokens_rev)
   end
 
-  defp take_sigil_paired(<<?\\, c, rest::binary>>, open, close, depth, acc, line, col) do
-    take_sigil_paired(rest, open, close, depth, [<<?\\, c>> | acc], line, col + 2)
+  defp sigil_loop(
+         <<c::utf8, rest::binary>>,
+         open,
+         close,
+         true,
+         depth,
+         name,
+         chunk_rev,
+         chunk_start,
+         line,
+         col,
+         tokens_rev
+       )
+       when c == close do
+    sigil_loop(
+      rest,
+      open,
+      close,
+      true,
+      depth - 1,
+      name,
+      [<<c::utf8>> | chunk_rev],
+      chunk_start,
+      line,
+      col + 1,
+      tokens_rev
+    )
   end
 
-  defp take_sigil_paired(<<?\n, rest::binary>>, open, close, depth, acc, line, _col) do
-    take_sigil_paired(rest, open, close, depth, ["\n" | acc], line + 1, 1)
+  defp sigil_loop(
+         <<c::utf8, rest::binary>>,
+         open,
+         close,
+         true,
+         depth,
+         name,
+         chunk_rev,
+         chunk_start,
+         line,
+         col,
+         tokens_rev
+       )
+       when c == open do
+    sigil_loop(
+      rest,
+      open,
+      close,
+      true,
+      depth + 1,
+      name,
+      [<<c::utf8>> | chunk_rev],
+      chunk_start,
+      line,
+      col + 1,
+      tokens_rev
+    )
   end
 
-  defp take_sigil_paired(<<c::utf8, rest::binary>>, open, close, depth, acc, line, col) do
-    take_sigil_paired(rest, open, close, depth, [<<c::utf8>> | acc], line, col + 1)
+  defp sigil_loop(
+         <<c::utf8, rest::binary>>,
+         _open,
+         close,
+         false,
+         _depth,
+         _name,
+         chunk_rev,
+         chunk_start,
+         line,
+         col,
+         tokens_rev
+       )
+       when c == close do
+    sigil_finish(rest, c, chunk_rev, chunk_start, line, col, tokens_rev)
   end
 
-  defp take_sigil_paired("", _open, _close, _depth, acc, line, col) do
-    {acc |> Enum.reverse() |> IO.iodata_to_binary(), "", line, col}
+  defp sigil_loop(
+         <<?#, ?{, rest::binary>>,
+         open,
+         close,
+         paired?,
+         depth,
+         name,
+         chunk_rev,
+         chunk_start,
+         line,
+         col,
+         tokens_rev
+       )
+       when name in ?a..?z do
+    tokens_rev = flush_sigil_part(chunk_rev, chunk_start, tokens_rev)
+    abre = Token.new(:interpolation_start, "\#{", nil, line, col)
+    tokens_rev = [abre | tokens_rev]
+
+    base_col = col + 2
+    {leftover, fim_line, fim_col, fechou?} = find_interp_end(rest, 0, line, base_col)
+    fecho_tamanho = if fechou?, do: 1, else: 0
+    corpo_tamanho = byte_size(rest) - byte_size(leftover) - fecho_tamanho
+    corpo = binary_part(rest, 0, corpo_tamanho)
+
+    tokens_internos = corpo |> tokenize() |> offset_tokens(line, base_col)
+    tokens_rev = Enum.reduce(tokens_internos, tokens_rev, fn t, a -> [t | a] end)
+    fecha = Token.new(:interpolation_end, "}", nil, fim_line, fim_col - 1)
+    tokens_rev = [fecha | tokens_rev]
+
+    sigil_loop(
+      leftover,
+      open,
+      close,
+      paired?,
+      depth,
+      name,
+      [],
+      {fim_line, fim_col},
+      fim_line,
+      fim_col,
+      tokens_rev
+    )
+  end
+
+  defp sigil_loop(
+         <<?\\, ?\n, rest::binary>>,
+         open,
+         close,
+         paired?,
+         depth,
+         name,
+         chunk_rev,
+         chunk_start,
+         line,
+         _col,
+         tokens_rev
+       ) do
+    sigil_loop(
+      rest,
+      open,
+      close,
+      paired?,
+      depth,
+      name,
+      [<<?\\, ?\n>> | chunk_rev],
+      chunk_start,
+      line + 1,
+      1,
+      tokens_rev
+    )
+  end
+
+  defp sigil_loop(
+         <<?\\, e::utf8, rest::binary>>,
+         open,
+         close,
+         paired?,
+         depth,
+         name,
+         chunk_rev,
+         chunk_start,
+         line,
+         col,
+         tokens_rev
+       ) do
+    sigil_loop(
+      rest,
+      open,
+      close,
+      paired?,
+      depth,
+      name,
+      [<<?\\, e::utf8>> | chunk_rev],
+      chunk_start,
+      line,
+      col + 2,
+      tokens_rev
+    )
+  end
+
+  defp sigil_loop(
+         <<?\n, rest::binary>>,
+         open,
+         close,
+         paired?,
+         depth,
+         name,
+         chunk_rev,
+         chunk_start,
+         line,
+         _col,
+         tokens_rev
+       ) do
+    sigil_loop(
+      rest,
+      open,
+      close,
+      paired?,
+      depth,
+      name,
+      ["\n" | chunk_rev],
+      chunk_start,
+      line + 1,
+      1,
+      tokens_rev
+    )
+  end
+
+  defp sigil_loop(
+         <<c::utf8, rest::binary>>,
+         open,
+         close,
+         paired?,
+         depth,
+         name,
+         chunk_rev,
+         chunk_start,
+         line,
+         col,
+         tokens_rev
+       ) do
+    sigil_loop(
+      rest,
+      open,
+      close,
+      paired?,
+      depth,
+      name,
+      [<<c::utf8>> | chunk_rev],
+      chunk_start,
+      line,
+      col + 1,
+      tokens_rev
+    )
+  end
+
+  defp sigil_loop(
+         "",
+         _open,
+         _close,
+         _paired?,
+         _depth,
+         _name,
+         chunk_rev,
+         chunk_start,
+         line,
+         col,
+         tokens_rev
+       ) do
+    tokens_rev = flush_sigil_part(chunk_rev, chunk_start, tokens_rev)
+    {tokens_rev, "", line, col}
+  end
+
+  defp sigil_finish(rest, close_byte, chunk_rev, chunk_start, line, col, tokens_rev) do
+    tokens_rev = flush_sigil_part(chunk_rev, chunk_start, tokens_rev)
+    {mods, leftover, mod_col} = take_modifiers(rest, [], col + 1)
+    fim = Token.new(:sigil_end, <<close_byte>> <> mods, nil, line, col)
+    {[fim | tokens_rev], leftover, line, mod_col}
+  end
+
+  defp flush_sigil_part([], _start, tokens_rev), do: tokens_rev
+
+  defp flush_sigil_part(chunk_rev, {start_line, start_col}, tokens_rev) do
+    raw = chunk_rev |> Enum.reverse() |> IO.iodata_to_binary()
+    parte = Token.new(:sigil_part, raw, raw, start_line, start_col)
+    [parte | tokens_rev]
+  end
+
+  defp sigil_loop_heredoc(rest, delimiter, name, chunk_rev, chunk_start, line, col, tokens_rev) do
+    triple = <<delimiter, delimiter, delimiter>>
+
+    cond do
+      String.starts_with?(rest, triple) ->
+        <<_::binary-size(3), leftover::binary>> = rest
+        tokens_rev = flush_sigil_part(chunk_rev, chunk_start, tokens_rev)
+        {mods, leftover2, mod_col} = take_modifiers(leftover, [], col + 3)
+        fim = Token.new(:sigil_end, triple <> mods, nil, line, col)
+        {[fim | tokens_rev], leftover2, line, mod_col}
+
+      rest == "" ->
+        tokens_rev = flush_sigil_part(chunk_rev, chunk_start, tokens_rev)
+        {tokens_rev, "", line, col}
+
+      match?(<<?#, ?{, _::binary>>, rest) and name in ?a..?z ->
+        <<?#, ?{, r::binary>> = rest
+        tokens_rev = flush_sigil_part(chunk_rev, chunk_start, tokens_rev)
+        abre = Token.new(:interpolation_start, "\#{", nil, line, col)
+        tokens_rev = [abre | tokens_rev]
+
+        base_col = col + 2
+        {leftover, fim_line, fim_col, fechou?} = find_interp_end(r, 0, line, base_col)
+        fecho_tamanho = if fechou?, do: 1, else: 0
+        corpo_tamanho = byte_size(r) - byte_size(leftover) - fecho_tamanho
+        corpo = binary_part(r, 0, corpo_tamanho)
+
+        tokens_internos = corpo |> tokenize() |> offset_tokens(line, base_col)
+        tokens_rev = Enum.reduce(tokens_internos, tokens_rev, fn t, a -> [t | a] end)
+        fecha = Token.new(:interpolation_end, "}", nil, fim_line, fim_col - 1)
+        tokens_rev = [fecha | tokens_rev]
+
+        sigil_loop_heredoc(
+          leftover,
+          delimiter,
+          name,
+          [],
+          {fim_line, fim_col},
+          fim_line,
+          fim_col,
+          tokens_rev
+        )
+
+      true ->
+        case rest do
+          <<?\\, ?\n, r::binary>> ->
+            sigil_loop_heredoc(
+              r,
+              delimiter,
+              name,
+              [<<?\\, ?\n>> | chunk_rev],
+              chunk_start,
+              line + 1,
+              1,
+              tokens_rev
+            )
+
+          <<?\\, e::utf8, r::binary>> ->
+            sigil_loop_heredoc(
+              r,
+              delimiter,
+              name,
+              [<<?\\, e::utf8>> | chunk_rev],
+              chunk_start,
+              line,
+              col + 2,
+              tokens_rev
+            )
+
+          <<?\n, r::binary>> ->
+            sigil_loop_heredoc(
+              r,
+              delimiter,
+              name,
+              ["\n" | chunk_rev],
+              chunk_start,
+              line + 1,
+              1,
+              tokens_rev
+            )
+
+          <<c::utf8, r::binary>> ->
+            sigil_loop_heredoc(
+              r,
+              delimiter,
+              name,
+              [<<c::utf8>> | chunk_rev],
+              chunk_start,
+              line,
+              col + 1,
+              tokens_rev
+            )
+        end
+    end
   end
 
   defp take_modifiers(<<c::utf8, rest::binary>>, acc, col) when c in ?a..?z or c in ?A..?Z do

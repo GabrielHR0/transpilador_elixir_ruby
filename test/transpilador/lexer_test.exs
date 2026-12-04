@@ -204,20 +204,89 @@ defmodule Transpilador.LexerTest do
   end
 
   test "reconhece sigil com barra e modificador" do
-    assert [%Token{type: :sigil, lexeme: "~r/foo/i", literal: "foo"}, %Token{type: :eof}] =
-             Lexer.tokenize("~r/foo/i")
+    assert [
+             %Token{type: :sigil_start, lexeme: "~r/"},
+             %Token{type: :sigil_part, lexeme: "foo", literal: "foo"},
+             %Token{type: :sigil_end, lexeme: "/i"},
+             %Token{type: :eof}
+           ] = Lexer.tokenize("~r/foo/i")
   end
 
   test "sigil com delimitador pareado e aninhamento" do
     assert [
-             %Token{type: :sigil, lexeme: "~w[a (b) c]", literal: "a (b) c"},
+             %Token{type: :sigil_start, lexeme: "~w["},
+             %Token{type: :sigil_part, lexeme: "a (b) c", literal: "a (b) c"},
+             %Token{type: :sigil_end, lexeme: "]"},
              %Token{type: :eof}
            ] = Lexer.tokenize("~w[a (b) c]")
   end
 
   test "sigil com delimitador simetrico" do
-    assert [%Token{type: :sigil, lexeme: "~s|a b|", literal: "a b"}, %Token{type: :eof}] =
-             Lexer.tokenize("~s|a b|")
+    assert [
+             %Token{type: :sigil_start, lexeme: "~s|"},
+             %Token{type: :sigil_part, lexeme: "a b", literal: "a b"},
+             %Token{type: :sigil_end, lexeme: "|"},
+             %Token{type: :eof}
+           ] = Lexer.tokenize("~s|a b|")
+  end
+
+  test "sigil heredoc" do
+    assert [
+             %Token{type: :sigil_start, lexeme: "~S\"\"\""},
+             %Token{type: :sigil_part, lexeme: "\nhello\n"},
+             %Token{type: :sigil_end, lexeme: "\"\"\""},
+             %Token{type: :eof}
+           ] = Lexer.tokenize("~S\"\"\"\nhello\n\"\"\"")
+  end
+
+  test "sigil minusculo interpola" do
+    assert [
+             %Token{type: :sigil_start, lexeme: "~r/"},
+             %Token{type: :sigil_part, lexeme: "a"},
+             %Token{type: :interpolation_start},
+             %Token{type: :identifier, lexeme: "x"},
+             %Token{type: :interpolation_end},
+             %Token{type: :sigil_part, lexeme: "b"},
+             %Token{type: :sigil_end, lexeme: "/i"},
+             %Token{type: :eof}
+           ] = Lexer.tokenize("~r/a\#{x}b/i")
+  end
+
+  test "sigil maiusculo nao interpola" do
+    assert [
+             %Token{type: :sigil_start, lexeme: "~S/"},
+             %Token{type: :sigil_part, lexeme: "a\#{x}b", literal: "a\#{x}b"},
+             %Token{type: :sigil_end, lexeme: "/"},
+             %Token{type: :eof}
+           ] = Lexer.tokenize("~S/a\#{x}b/")
+  end
+
+  test "identificador com sufixo ? ou !" do
+    assert [
+             %Token{type: :identifier, lexeme: "valido?"},
+             %Token{type: :identifier, lexeme: "salvar!"},
+             %Token{type: :eof}
+           ] = Lexer.tokenize("valido? salvar!")
+  end
+
+  test "operador != nao vira sufixo de identificador" do
+    assert [
+             %Token{type: :identifier, lexeme: "a"},
+             %Token{type: :not_equal, lexeme: "!="},
+             %Token{type: :identifier, lexeme: "b"},
+             %Token{type: :eof}
+           ] = Lexer.tokenize("a!=b")
+  end
+
+  test "identificador com ? dentro de interpolacao" do
+    assert [
+             %Token{type: :string_start},
+             %Token{type: :interpolation_start},
+             %Token{type: :identifier, lexeme: "valido?"},
+             %Token{type: :interpolation_end},
+             %Token{type: :string_end},
+             %Token{type: :eof}
+           ] = Lexer.tokenize("\"\#{valido?}\"")
   end
 
   test "~> continua sendo tilde_arrow" do
