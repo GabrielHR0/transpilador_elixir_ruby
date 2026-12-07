@@ -75,7 +75,7 @@ defmodule Transpilador.Ast do
   defp continue(esquerda, resto, _min), do: {esquerda, resto}
 
   # ============================================================
-  # Statements: programa, defmodule, def, if
+  # Statements: programa, defmodule, def/defp, if, case, cond, fn
   # ============================================================
 
   # Entrada de um programa inteiro: texto -> lista de statements.
@@ -94,12 +94,15 @@ defmodule Transpilador.Ast do
     end
   end
 
-  # Um comando e uma definicao (defmodule/def/if) ou uma expressao.
+  # Um comando e uma definicao ou uma expressao.
   defp comando([%Token{type: :identifier, lexeme: "defmodule"} | resto]),
     do: definicao_modulo(resto)
 
   defp comando([%Token{type: :identifier, lexeme: "def"} | resto]),
-    do: definicao_funcao(resto)
+    do: definicao_funcao(:def, resto)
+
+  defp comando([%Token{type: :identifier, lexeme: "defp"} | resto]),
+    do: definicao_funcao(:defp, resto)
 
   defp comando([%Token{type: :identifier, lexeme: "if"} | resto]),
     do: expressao_if(resto)
@@ -121,43 +124,57 @@ defmodule Transpilador.Ast do
     {{:defmodule, nome, corpo}, resto2}
   end
 
-  # def nome(args) ...
-  defp definicao_funcao([
+  # def/defp nome(args) ...
+  defp definicao_funcao(tipo, [
          %Token{type: :identifier, lexeme: nome},
          %Token{type: :left_paren} | resto
        ]) do
     {params, resto2} = parametros(resto, [])
-    corpo_funcao(nome, params, resto2)
+    {guarda, resto3} = guarda_def(resto2)
+    corpo_funcao(tipo, nome, params, guarda, resto3)
   end
 
-  # def nome do ... end (sem parenteses)
-  defp definicao_funcao([%Token{type: :identifier, lexeme: nome}, %Token{type: :do} | resto]) do
+  # def/defp nome do ... end (sem parenteses)
+  defp definicao_funcao(tipo, [
+         %Token{type: :identifier, lexeme: nome},
+         %Token{type: :do} | resto
+       ]) do
     {corpo, [%Token{type: :end} | resto2], :end} = bloco(resto, [], [:end])
-    {{:def, nome, [], {:block, corpo}}, resto2}
+    {{tipo, nome, [], nil, {:block, corpo}}, resto2}
   end
+
+  # Guarda opcional depois dos parametros: when condicao
+  defp guarda_def([%Token{type: :when} | resto]) do
+    {guarda, resto2} = expressao(resto, 0)
+    {guarda, resto2}
+  end
+
+  defp guarda_def(resto), do: {nil, resto}
 
   # Depois dos parametros: "do ... end" ou ", do: expr"
-  defp corpo_funcao(nome, params, [%Token{type: :do} | resto]) do
+  defp corpo_funcao(tipo, nome, params, guarda, [%Token{type: :do} | resto]) do
     {corpo, [%Token{type: :end} | resto2], :end} = bloco(resto, [], [:end])
-    {{:def, nome, params, {:block, corpo}}, resto2}
+    {{tipo, nome, params, guarda, {:block, corpo}}, resto2}
   end
 
-  defp corpo_funcao(nome, params, [
+  defp corpo_funcao(tipo, nome, params, guarda, [
          %Token{type: :comma},
          %Token{type: :do},
          %Token{type: :colon} | resto
        ]) do
     {expr, resto2} = expressao(resto, 0)
-    {{:def, nome, params, {:block, [expr]}}, resto2}
+    {{tipo, nome, params, guarda, {:block, [expr]}}, resto2}
   end
 
-  # Lista de parametros: nome, nome, ...
+  # Lista de parametros (padroes): padrao, padrao, ...
   defp parametros([%Token{type: :right_paren} | resto], acc), do: {Enum.reverse(acc), resto}
 
-  defp parametros([%Token{type: :identifier, lexeme: nome} | resto], acc) do
+  defp parametros(tokens, acc) do
+    {padrao, resto} = expressao(tokens, 0)
+
     case resto do
-      [%Token{type: :comma} | resto2] -> parametros(resto2, [nome | acc])
-      [%Token{type: :right_paren} | _] -> parametros(resto, [nome | acc])
+      [%Token{type: :comma} | resto2] -> parametros(resto2, [padrao | acc])
+      [%Token{type: :right_paren} | _] -> parametros(resto, [padrao | acc])
       _ -> raise "esperava ',' ou ')' nos parametros da funcao"
     end
   end
@@ -191,15 +208,109 @@ defmodule Transpilador.Ast do
     {{:cond, clausulas}, resto2}
   end
 
-  # Clausulas "padrao -> corpo" ate o :end (sem consumi-lo).
-  # O corpo e uma unica expressao por enquanto.
+  # fn args -> corpo ... end
+  defp expressao_fn(resto) do
+    {clausulas, [%Token{type: :end} | resto2], :end} = clausulas_fn(resto, [])
+    {{:fn, clausulas}, resto2}
+  end
+
+  # Clausulas "padrao [when guarda] -> corpo" ate o :end (sem consumi-lo).
   defp clausulas([%Token{type: :end} | _] = tokens, acc), do: {Enum.reverse(acc), tokens, :end}
 
   defp clausulas(tokens, acc) do
     {padrao, resto} = expressao(tokens, 0)
-    [%Token{type: :stab} | resto2] = resto
-    {corpo, resto3} = expressao(resto2, 0)
-    clausulas(resto3, [{:clause, padrao, corpo} | acc])
+    {guarda, resto2} = guarda_clausula(resto)
+    [%Token{type: :stab} | resto3] = resto2
+    {corpo, resto4} = corpo_clausula(resto3)
+    clausulas(resto4, [{:clause, padrao, guarda, corpo} | acc])
+  end
+
+  # Clausulas de fn: "args -> corpo" sem parenteses; args podem ser vazios.
+  defp clausulas_fn([%Token{type: :end} | _] = tokens, acc), do: {Enum.reverse(acc), tokens, :end}
+
+  defp clausulas_fn([%Token{type: :stab} | resto], acc) do
+    {corpo, resto2} = corpo_clausula(resto)
+    clausulas_fn(resto2, [{:fn_clause, [], nil, corpo} | acc])
+  end
+
+  defp clausulas_fn(tokens, acc) do
+    {params, resto} = params_fn(tokens, [])
+    {guarda, resto2} = guarda_clausula(resto)
+    [%Token{type: :stab} | resto3] = resto2
+    {corpo, resto4} = corpo_clausula(resto3)
+    clausulas_fn(resto4, [{:fn_clause, params, guarda, corpo} | acc])
+  end
+
+  # Guarda opcional de clausula: when condicao
+  defp guarda_clausula([%Token{type: :when} | resto]) do
+    {guarda, resto2} = expressao(resto, 0)
+    {guarda, resto2}
+  end
+
+  defp guarda_clausula(resto), do: {nil, resto}
+
+  # Parametros de fn: padroes separados por virgula (sem parenteses).
+  defp params_fn(tokens, acc) do
+    {padrao, resto} = expressao(tokens, 0)
+
+    case resto do
+      [%Token{type: :comma} | resto2] ->
+        params_fn(resto2, [padrao | acc])
+
+      [%Token{type: tipo} | _] when tipo in [:stab, :when] ->
+        {Enum.reverse([padrao | acc]), resto}
+
+      _ ->
+        raise "esperava ',' ou '->' nos parametros do fn"
+    end
+  end
+
+  # Corpo de clausula: varios statements ate :end ou o inicio da proxima clausula.
+  defp corpo_clausula(tokens), do: corpo_clausula(tokens, [])
+
+  defp corpo_clausula([%Token{type: tipo} | _] = tokens, acc) when tipo in [:end, :eof] do
+    {Enum.reverse(acc), tokens}
+  end
+
+  defp corpo_clausula(tokens, acc) do
+    if acc != [] and inicia_clausula?(tokens) do
+      {Enum.reverse(acc), tokens}
+    else
+      {stmt, resto} = comando(tokens)
+      corpo_clausula(resto, [stmt | acc])
+    end
+  end
+
+  # Detecta se os tokens comecam uma nova clausula "padrao ->" na mesma linha.
+  defp inicia_clausula?([%Token{line: linha} | _] = tokens) do
+    seta_na_linha?(tokens, linha, 0)
+  end
+
+  defp seta_na_linha?([], _linha, _prof), do: false
+
+  defp seta_na_linha?([%Token{type: tipo} | _], _linha, _prof) when tipo in [:end, :eof],
+    do: false
+
+  defp seta_na_linha?([%Token{type: tipo, line: linha_tok} | resto], linha, prof) do
+    cond do
+      linha_tok != linha ->
+        false
+
+      tipo == :stab and prof == 0 ->
+        true
+
+      tipo in [:do, :fn] ->
+        false
+
+      tipo in [:left_paren, :left_bracket, :left_brace] ->
+        seta_na_linha?(resto, linha, prof + 1)
+
+      tipo in [:right_paren, :right_bracket, :right_brace] ->
+        seta_na_linha?(resto, linha, prof - 1)
+
+      true ->
+        seta_na_linha?(resto, linha, prof)
+    end
   end
 
   # ============================================================
@@ -255,6 +366,18 @@ defmodule Transpilador.Ast do
     {pares, resto2} = pares_mapa(resto, [])
     {{:map, pares}, resto2}
   end
+
+  # ---- palavras-chave que viram expressao: if, case, cond, fn ----
+
+  defp primario([%Token{type: :identifier, lexeme: "if"} | resto]), do: expressao_if(resto)
+
+  defp primario([%Token{type: :identifier, lexeme: "case"} | resto]),
+    do: expressao_case(resto)
+
+  defp primario([%Token{type: :identifier, lexeme: "cond"} | resto]),
+    do: expressao_cond(resto)
+
+  defp primario([%Token{type: :fn} | resto]), do: expressao_fn(resto)
 
   # ---- chamadas com parenteses: nome(arg, arg, ...) ----
 

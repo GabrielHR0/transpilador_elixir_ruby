@@ -28,9 +28,10 @@ defmodule Transpilador.Semantico do
     env
   end
 
-  # Cada def recebe os parametros no seu proprio escopo.
-  defp inferir({:def, _nome, params, corpo}, env) do
-    env_params = Enum.reduce(params, MapSet.new(), &MapSet.put(&2, &1))
+  # Cada def/defp recebe os parametros (padroes) no seu proprio escopo.
+  defp inferir({tipo, _nome, params, guarda, corpo}, env) when tipo in [:def, :defp] do
+    env_params = Enum.reduce(params, MapSet.new(), &inferir_padrao/2)
+    env_params = inferir_guarda(guarda, env_params)
     inferir(corpo, env_params)
     env
   end
@@ -43,13 +44,14 @@ defmodule Transpilador.Semantico do
     env
   end
 
-  # case: cada clausula liga as variaveis do padrao no corpo.
+  # case: cada clausula liga as variaveis do padrao + guarda no corpo.
   defp inferir({:case, expr, clausulas}, env) do
     env = inferir(expr, env)
 
-    Enum.each(clausulas, fn {:clause, padrao, corpo} ->
-      env_clausula = Enum.reduce(variaveis_padrao(padrao), env, &MapSet.put(&2, &1))
-      inferir(corpo, env_clausula)
+    Enum.each(clausulas, fn {:clause, padrao, guarda, corpo} ->
+      env_clausula = inferir_padrao(padrao, env)
+      env_clausula = inferir_guarda(guarda, env_clausula)
+      inferir_bloco(corpo, env_clausula)
     end)
 
     env
@@ -57,9 +59,20 @@ defmodule Transpilador.Semantico do
 
   # cond: cada clausula tem uma condicao e um corpo.
   defp inferir({:cond, clausulas}, env) do
-    Enum.each(clausulas, fn {:clause, condicao, corpo} ->
+    Enum.each(clausulas, fn {:clause, condicao, _guarda, corpo} ->
       env_condicao = inferir(condicao, env)
-      inferir(corpo, env_condicao)
+      inferir_bloco(corpo, env_condicao)
+    end)
+
+    env
+  end
+
+  # fn: cada clausula ve o ambiente externo + as variaveis dos seus parametros.
+  defp inferir({:fn, clausulas}, env) do
+    Enum.each(clausulas, fn {:fn_clause, params, guarda, corpo} ->
+      env_clausula = Enum.reduce(params, env, &inferir_padrao/2)
+      env_clausula = inferir_guarda(guarda, env_clausula)
+      inferir_bloco(corpo, env_clausula)
     end)
 
     env
@@ -118,6 +131,15 @@ defmodule Transpilador.Semantico do
 
   # Analisa statements em sequencia, carregando o ambiente de um para o outro.
   defp inferir_bloco(corpo, env), do: Enum.reduce(corpo, env, &inferir/2)
+
+  # Liga as variaveis de um padrao no ambiente.
+  defp inferir_padrao(padrao, env) do
+    Enum.reduce(variaveis_padrao(padrao), env, &MapSet.put(&2, &1))
+  end
+
+  # Analisa a guarda (quando existir) e devolve o ambiente.
+  defp inferir_guarda(nil, env), do: env
+  defp inferir_guarda(guarda, env), do: inferir(guarda, env)
 
   # Variaveis ligadas por um padrao de case (ignora "_").
   defp variaveis_padrao({:var, "_"}), do: []
