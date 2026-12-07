@@ -1,0 +1,170 @@
+defmodule Transpilador.Semantico do
+  @moduledoc "Analise semantica: valida variaveis e monta a tabela de simbolos"
+
+  # ============================================================
+  # Ponto de entrada
+  # ============================================================
+
+  # Recebe a AST e devolve {:ok, info} ou {:error, mensagem}.
+  # "info" traz as variaveis encontradas (tabela de simbolos).
+  def analisar(ast) do
+    ambiente = inferir(ast, MapSet.new())
+    {:ok, %{variaveis: ambiente |> MapSet.to_list() |> Enum.sort()}}
+  catch
+    {:erro, mensagem} -> {:error, mensagem}
+  end
+
+  # ============================================================
+  # Inferencia: percorre a AST carregando o conjunto de variaveis
+  # ============================================================
+
+  # Programa e blocos: statements em sequencia compartilham o mesmo ambiente.
+  defp inferir({:program, corpo}, env), do: inferir_bloco(corpo, env)
+  defp inferir({:block, corpo}, env), do: inferir_bloco(corpo, env)
+
+  # Cada defmodule abre um escopo novo; nada vaza para fora.
+  defp inferir({:defmodule, _nome, corpo}, env) do
+    inferir_bloco(corpo, MapSet.new())
+    env
+  end
+
+  # Cada def recebe os parametros no seu proprio escopo.
+  defp inferir({:def, _nome, params, corpo}, env) do
+    env_params = Enum.reduce(params, MapSet.new(), &MapSet.put(&2, &1))
+    inferir(corpo, env_params)
+    env
+  end
+
+  # if: condicao no ambiente atual; ramos em sequencia; nada vaza.
+  defp inferir({:if, condicao, corpo, senao}, env) do
+    env = inferir(condicao, env)
+    inferir_bloco(corpo, env)
+    if senao, do: inferir_bloco(senao, env)
+    env
+  end
+
+  # case: cada clausula liga as variaveis do padrao no corpo.
+  defp inferir({:case, expr, clausulas}, env) do
+    env = inferir(expr, env)
+
+    Enum.each(clausulas, fn {:clause, padrao, corpo} ->
+      env_clausula = Enum.reduce(variaveis_padrao(padrao), env, &MapSet.put(&2, &1))
+      inferir(corpo, env_clausula)
+    end)
+
+    env
+  end
+
+  # cond: cada clausula tem uma condicao e um corpo.
+  defp inferir({:cond, clausulas}, env) do
+    Enum.each(clausulas, fn {:clause, condicao, corpo} ->
+      env_condicao = inferir(condicao, env)
+      inferir(corpo, env_condicao)
+    end)
+
+    env
+  end
+
+  # Atribuicao: avalia a direita primeiro e so depois liga a variavel da esquerda.
+  defp inferir({:binary, :equal, alvo, valor}, env) do
+    env = inferir(valor, env)
+    vincular(alvo, env)
+  end
+
+  # Demais binarios: percorre os dois lados.
+  defp inferir({:binary, _op, esq, dir}, env) do
+    env = inferir(esq, env)
+    inferir(dir, env)
+  end
+
+  defp inferir({:unary, _op, expr}, env), do: inferir(expr, env)
+  defp inferir({:grouping, expr}, env), do: inferir(expr, env)
+  defp inferir({:literal, _valor}, env), do: env
+
+  # Variavel: precisa existir, ou ser um alias de modulo (comeca com maiuscula).
+  defp inferir({:var, nome}, env) do
+    cond do
+      alias?(nome) -> env
+      MapSet.member?(env, nome) -> env
+      true -> erro("variavel '#{nome}' usada antes de ser definida")
+    end
+  end
+
+  # Chamada: o nome chamado nao e variavel; os argumentos sao expressoes.
+  defp inferir({:call, callee, args}, env) do
+    env = inferir_callee(callee, env)
+    Enum.reduce(args, env, &inferir/2)
+  end
+
+  # Acesso com ponto: o campo nao e variavel; o receptor e.
+  defp inferir({:dot, receptor, _campo}, env), do: inferir(receptor, env)
+
+  defp inferir({:string, partes}, env), do: inferir_partes(partes, env)
+  defp inferir({:sigil, _nome, partes, _mods}, env), do: inferir_partes(partes, env)
+
+  defp inferir({:list, itens}, env), do: Enum.reduce(itens, env, &inferir/2)
+  defp inferir({:tuple, itens}, env), do: Enum.reduce(itens, env, &inferir/2)
+
+  defp inferir({:map, pares}, env) do
+    Enum.reduce(pares, env, fn {:pair, chave, valor}, env ->
+      env = inferir(chave, env)
+      inferir(valor, env)
+    end)
+  end
+
+  # ============================================================
+  # Helpers
+  # ============================================================
+
+  # Analisa statements em sequencia, carregando o ambiente de um para o outro.
+  defp inferir_bloco(corpo, env), do: Enum.reduce(corpo, env, &inferir/2)
+
+  # Variaveis ligadas por um padrao de case (ignora "_").
+  defp variaveis_padrao({:var, "_"}), do: []
+  defp variaveis_padrao({:var, nome}), do: [nome]
+  defp variaveis_padrao({:literal, _valor}), do: []
+  defp variaveis_padrao({:grouping, expr}), do: variaveis_padrao(expr)
+  defp variaveis_padrao({:unary, _op, expr}), do: variaveis_padrao(expr)
+  defp variaveis_padrao({:tuple, itens}), do: Enum.flat_map(itens, &variaveis_padrao/1)
+  defp variaveis_padrao({:list, itens}), do: Enum.flat_map(itens, &variaveis_padrao/1)
+
+  defp variaveis_padrao({:map, pares}) do
+    Enum.flat_map(pares, fn {:pair, chave, valor} ->
+      variaveis_padrao(chave) ++ variaveis_padrao(valor)
+    end)
+  end
+
+  defp variaveis_padrao({:binary, _op, esq, dir}) do
+    variaveis_padrao(esq) ++ variaveis_padrao(dir)
+  end
+
+  defp variaveis_padrao(_outro), do: []
+
+  # O nome que aparece antes de "(" e um nome de funcao, nao uma variavel.
+  defp inferir_callee({:var, _nome}, env), do: env
+  defp inferir_callee(outro, env), do: inferir(outro, env)
+
+  # Em string/sigil so as interpolacoes precisam ser analisadas.
+  defp inferir_partes(partes, env) do
+    Enum.reduce(partes, env, fn
+      {:interp, expr}, env -> inferir(expr, env)
+      {:text, _texto}, env -> env
+    end)
+  end
+
+  # Ligar a variavel da esquerda de uma atribuicao.
+  defp vincular({:var, nome}, env) do
+    if alias?(nome) do
+      erro("nao pode atribuir a modulo/alias '#{nome}'")
+    else
+      MapSet.put(env, nome)
+    end
+  end
+
+  defp vincular(_outro, _env), do: erro("por enquanto so da pra atribuir a uma variavel simples")
+
+  # Alias de modulo em Elixir comeca com maiuscula.
+  defp alias?(nome), do: String.match?(nome, ~r/^[A-Z]/)
+
+  defp erro(mensagem), do: throw({:erro, mensagem})
+end
