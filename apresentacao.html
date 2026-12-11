@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Transpilador Elixir → Ruby</title>
+  <style>
+    :root {
+      --bg: #0f1220;
+      --bg-card: #171b2e;
+      --text: #e8eaf6;
+      --muted: #9aa3c7;
+      --elixir: #a78bfa;
+      --ruby: #f87171;
+      --accent: #38bdf8;
+      --line: #2a3050;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: radial-gradient(circle at 20% 0%, #1a2040 0%, var(--bg) 55%);
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+    }
+
+    .deck { height: 100vh; width: 100vw; }
+
+    .slide {
+      display: none;
+      height: 100%;
+      padding: 5vh 6vw 12vh;
+      flex-direction: column;
+      gap: 1rem;
+      overflow-y: auto;
+      animation: aparecer 0.35s ease;
+    }
+
+    .slide.active { display: flex; }
+
+    @keyframes aparecer {
+      from { opacity: 0; transform: translateY(12px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    h1 { font-size: clamp(2rem, 4.5vw, 3.6rem); margin: 0; line-height: 1.1; }
+    h2 { font-size: clamp(1.6rem, 3vw, 2.4rem); margin: 0; }
+    h3 { font-size: clamp(1.05rem, 1.8vw, 1.35rem); margin: 0 0 0.6rem; color: var(--accent); }
+    p, li { font-size: clamp(0.98rem, 1.5vw, 1.2rem); line-height: 1.45; color: var(--muted); margin: 0.35rem 0; }
+    strong { color: var(--text); }
+    small { color: var(--muted); font-size: 0.95rem; }
+
+    .elixir { color: var(--elixir); }
+    .ruby { color: var(--ruby); }
+    .accent { color: var(--accent); }
+
+    .sub { font-size: clamp(1.1rem, 2vw, 1.5rem); color: var(--muted); margin: 0; }
+
+    ul { margin: 0; padding-left: 1.3rem; }
+    li { margin: 0.3rem 0; }
+
+    .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem; align-items: start; }
+    @media (max-width: 1000px) { .cols { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 1.1rem 1.3rem;
+    }
+
+    pre {
+      background: #0b0e1a;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 0.8rem 1rem;
+      overflow: auto;
+      font-size: clamp(0.78rem, 1.15vw, 0.98rem);
+      line-height: 1.45;
+      margin: 0.4rem 0;
+    }
+
+    code { font-family: "Cascadia Code", Consolas, monospace; color: #d6deff; }
+
+    .fluxo { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; font-size: clamp(0.9rem, 1.4vw, 1.1rem); margin: 0.5rem 0; }
+    .etapa { background: #0b0e1a; border: 1px solid var(--line); border-radius: 999px; padding: 0.35rem 0.8rem; }
+    .etapa.feita { border-color: var(--elixir); color: var(--elixir); }
+    .etapa.futura { border-style: dashed; color: var(--muted); }
+    .seta { color: var(--muted); }
+
+    table { border-collapse: collapse; width: 100%; font-size: clamp(0.85rem, 1.2vw, 1rem); }
+    th, td { border-bottom: 1px solid var(--line); padding: 0.4rem 0.5rem; text-align: left; }
+    th { color: var(--accent); }
+    td { color: var(--muted); }
+
+    .hud {
+      position: fixed;
+      bottom: 1.2rem;
+      left: 0;
+      right: 0;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 1rem;
+      color: var(--muted);
+    }
+
+    .hud button {
+      background: var(--bg-card);
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 0.5rem 1rem;
+      font-size: 1rem;
+      cursor: pointer;
+    }
+    .hud button:hover { border-color: var(--accent); }
+  </style>
+</head>
+<body>
+  <div class="deck">
+
+    <section class="slide">
+      <h1>Transpilador <span class="elixir">Elixir</span> → <span class="ruby">Ruby</span></h1>
+      <p class="sub">Estado atual, funcionamento geral e o que vem para o futuro</p>
+
+      <div class="cols">
+        <div class="card">
+          <h3>Como funciona de forma geral</h3>
+          <p><strong>Entrada:</strong> código Elixir (um arquivo <code>.ex</code> ou uma string).</p>
+          <div class="fluxo">
+            <span class="etapa feita">Texto</span><span class="seta">→</span>
+            <span class="etapa feita">Tokens</span><span class="seta">→</span>
+            <span class="etapa feita">AST</span><span class="seta">→</span>
+            <span class="etapa feita">Validação</span><span class="seta">→</span>
+            <span class="etapa futura">Ruby</span>
+          </div>
+          <p>O lexer lê caractere a caractere e gera <strong>tokens</strong>; o parser monta a <strong>AST</strong> (a estrutura do programa); o semântico <strong>valida variáveis e escopos</strong>.</p>
+          <p><strong>Saída hoje:</strong> AST + validação. <strong>Saída final:</strong> um arquivo <code>.rb</code> equivalente.</p>
+        </div>
+
+        <div class="card">
+          <h3>Estado atual</h3>
+          <ul>
+            <li><strong>Lexer pronto:</strong> números, átomos, chars, strings, sigils e interpolação.</li>
+            <li><strong>Parser pronto:</strong> expressões, coleções, chamadas e operadores com precedência.</li>
+            <li><strong>Statements:</strong> <code>defmodule</code>, <code>def</code>/<code>defp</code>, <code>if</code>, <code>case</code>, <code>cond</code>, <code>fn</code>, guardas e múltiplas cláusulas.</li>
+            <li><strong>Semântico:</strong> tabela de símbolos, escopos e erros de variável indefinida.</li>
+            <li><strong>36 testes do lexer</strong> passando; parser e semântico validados em demos.</li>
+            <li><strong>Ainda não gera Ruby.</strong></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>O que vem para o futuro</h3>
+        <ul>
+          <li><strong>Codegen Ruby:</strong> transformar a AST em código <code>.rb</code>.</li>
+          <li><strong>CLI:</strong> comando para ler um <code>.ex</code> e gravar o <code>.rb</code>.</li>
+          <li><strong>Validação:</strong> <code>ruby -c</code>, execução e teste diferencial (mesma saída em Elixir e Ruby).</li>
+          <li><strong>Mais sintaxe:</strong> structs, args padrão, <code>with</code>/<code>for</code>/<code>try</code>, chamada anônima <code>f.(x)</code>.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="slide">
+      <h2>O que já construímos no código Elixir (parte técnica)</h2>
+
+      <div class="cols">
+        <div class="card">
+          <h3>Lexer: texto → tokens</h3>
+          <ul>
+            <li><code>Token</code> é uma struct com <code>type</code>, <code>lexeme</code>, <code>literal</code>, <code>line</code> e <code>column</code>.</li>
+            <li>Recursão com acumulador e <strong>pattern matching em binários</strong> para ler o texto.</li>
+            <li><strong>Maximal munch:</strong> testa <code>===</code> antes de <code>==</code> antes de <code>=</code>.</li>
+            <li>Strings e sigils são <strong>segmentados</strong>: <code>string_start</code>, <code>string_part</code>, interpolação e <code>string_end</code>.</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <h3>Parser: tokens → AST</h3>
+          <pre><code>def expressao(tokens, min) do
+  {esquerda, resto} = primario(tokens)
+  continue(esquerda, resto, min)
+end</code></pre>
+          <ul>
+            <li><strong>Precedence climbing:</strong> <code>@precedencia</code> guarda <code>{nivel, associatividade}</code> de cada operador.</li>
+            <li>AST em <strong>tuplas marcadas</strong>: <code>{:binary, op, esq, dir}</code>, <code>{:call, callee, args}</code>.</li>
+            <li><code>bloco</code>/<code>comando</code> para statements, guardas e múltiplas cláusulas.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Decisões técnicas que fizeram diferença</h3>
+        <ul>
+          <li><strong>Sem token de newline:</strong> usamos a <strong>linha dos tokens</strong> para separar cláusulas de <code>case</code>/<code>fn</code> e chamadas sem parênteses.</li>
+          <li><strong>Semântico:</strong> <code>inferir/2</code> percorre a AST com um <code>MapSet</code>; cada <code>defmodule</code>, <code>def</code>, <code>case</code> e <code>fn</code> controla seu escopo.</li>
+          <li><strong>Variável × alias:</strong> nome com maiúscula é módulo; padrões ligam variáveis; <code>_</code> é ignorado.</li>
+          <li><strong>Erros:</strong> <code>throw</code>/<code>catch</code> devolvem <code>{:ok, info}</code> ou <code>{:error, mensagem}</code>.</li>
+          <li><strong>Organização:</strong> módulos pequenos (<code>Token</code>, <code>Lexer</code>, <code>Ast</code>, <code>Semantico</code>), com <strong>36 testes ExUnit</strong> no lexer.</li>
+        </ul>
+      </div>
+    </section>
+
+  </div>
+
+  <div class="hud">
+    <button id="anterior" type="button">← Anterior</button>
+    <span id="contador">1 / 2</span>
+    <button id="proximo" type="button">Próximo →</button>
+  </div>
+
+  <script>
+    const slides = Array.from(document.querySelectorAll('.slide'));
+    const contador = document.getElementById('contador');
+    let atual = 0;
+
+    function mostrar(indice) {
+      atual = (indice + slides.length) % slides.length;
+      slides.forEach((slide, i) => slide.classList.toggle('active', i === atual));
+      contador.textContent = `${atual + 1} / ${slides.length}`;
+      history.replaceState(null, '', `#${atual + 1}`);
+    }
+
+    document.getElementById('anterior').addEventListener('click', () => mostrar(atual - 1));
+    document.getElementById('proximo').addEventListener('click', () => mostrar(atual + 1));
+
+    document.addEventListener('keydown', (evento) => {
+      if (['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(evento.key)) {
+        evento.preventDefault();
+        mostrar(atual + 1);
+      }
+      if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(evento.key)) {
+        evento.preventDefault();
+        mostrar(atual - 1);
+      }
+      if (evento.key === 'Home') mostrar(0);
+      if (evento.key === 'End') mostrar(slides.length - 1);
+    });
+
+    const inicial = Number(location.hash.slice(1)) - 1;
+    mostrar(Number.isInteger(inicial) && inicial >= 0 && inicial < slides.length ? inicial : 0);
+  </script>
+</body>
+</html>
