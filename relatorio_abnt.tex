@@ -161,8 +161,8 @@
 	citecolor=black,
 	filecolor=black,
 	urlcolor=black,
-	pdfauthor={Gabriel},
-	pdftitle={Transpilador Elixir \textrightarrow\ Ruby: Relatório Técnico},
+	pdfauthor={Alex Cristhian Lima de Medeiros, Felipe Rezes de Moura, Gabriel Henrique Oliveira Jales Ramalho, Rennan Cristian Machado Felix},
+	pdftitle={Transpilador de Elixir para Ruby},
 	pdfsubject={Relatório técnico de transpilador},
 	pdfkeywords={transpilador, Elixir, Ruby, compiladores},
 	pdfproducer={LaTeX with abntex2},
@@ -226,10 +226,10 @@ Rennan Cristian Machado Felix}
 %	\vspace*{\fill}
 %	\begin{center}
 %		\fbox{\begin{minipage}[c][8cm]{13.5cm}
-%			\textbf{Autor:} Gabriel \\
-%			\textbf{Título:} Transpilador Elixir $\rightarrow$ Ruby: Relatório Técnico \\
-%			\textbf{Local/Ano:} Cidade, 2026 \\
-%			\textbf{Orientador:} Orientador \\
+%			\textbf{Autor:} Alex Cristhian Lima de Medeiros, Felipe Rezes de Moura, Gabriel Henrique Oliveira Jales Ramalho, Rennan Cristian Machado Felix \\
+%			\textbf{Título:} Transpilador de Elixir para Ruby \\
+%			\textbf{Local/Ano:} Mossoró/RN, 2026 \\
+%			\textbf{Orientador:} \\
 %			\textbf{Palavras-chave:} transpilador, Elixir, Ruby, compiladores.
 %		\end{minipage}}
 %	\end{center}
@@ -240,7 +240,7 @@ Rennan Cristian Machado Felix}
 % --------------------------------------------------
 %\begin{folhadeaprovacao}
 %	\begin{center}
-%		{\ABNTEXchapterfont\large Transpilador Elixir $\rightarrow$ Ruby: Relatório Técnico}
+%		{\ABNTEXchapterfont\large Transpilador de Elixir para Ruby}
 %		\vspace{1cm}
 %		\hspace{.45\textwidth}
 %		\begin{minipage}{.5\textwidth}
@@ -289,7 +289,7 @@ Rennan Cristian Machado Felix}
 % --------------------------------------------------
 \setlength{\absparsep}{18pt}
 \begin{resumo}
-Este relatório documenta o desenvolvimento de um transpilador de código-fonte Elixir para Ruby, capaz de converter programas escritos em um subconjunto significativo da linguagem Elixir para código Ruby funcional e idiomático. O projeto demonstra domínio sobre as fases clássicas de compilação — análise léxica, sintática, semântica e geração de código — aplicadas a linguagens modernas, de alto nível e com paradigmas funcionais. A arquitetura modular (lexer, parser, semântico, codegen) segue princípios de compiladores clássicos, com mapeamento idiomático aproveitando recursos nativos do Ruby 3 (pattern matching \texttt{in}, pin \texttt{\^{}}, \texttt{Integer\#div}, \texttt{Range\#map}, \texttt{Set}, \texttt{GC}). Treze programas de validação transpilados e executados com sucesso, e 73 testes automatizados garantem regressão. O trabalho ilustra a relação histórica entre as linguagens — José Valim, criador do Elixir, foi desenvolvedor Ruby proeminente e criou o Elixir para suprir lacunas do Ruby (concorrência real, tolerância a falhas, BEAM) — e a transpilação inversa exige decisões de design em cada fronteira semântica: imutabilidade $\rightarrow$ reatribuição, actors $\rightarrow$ threads/sequencial, pattern matching nativo $\rightarrow$ \texttt{case in}, exceções como valores $\rightarrow$ \texttt{raise}/\texttt{rescue}.
+Este relatório documenta o desenvolvimento de um transpilador de código-fonte Elixir para Ruby, capaz de converter programas escritos em um subconjunto significativo da linguagem Elixir para código Ruby funcional e idiomático. O projeto nasce da necessidade acadêmica de demonstrar domínio sobre as fases clássicas de compilação — análise léxica, sintática, semântica e geração de código — aplicadas a linguagens modernas, de alto nível e com paradigmas funcionais. A arquitetura modular (lexer, parser, semântico, codegen) segue princípios de compiladores clássicos, com mapeamento idiomático aproveitando recursos nativos do Ruby 3 (pattern matching \texttt{in}, pin \texttt{\^{}}, \texttt{Integer\#div}, \texttt{Range\#map}, \texttt{Set}, \texttt{GC}). Treze programas de validação transpilados e executados com sucesso, e 73 testes automatizados garantem regressão. O trabalho ilustra a relação histórica entre as linguagens — José Valim, criador do Elixir, foi desenvolvedor Ruby proeminente e criou o Elixir para suprir lacunas do Ruby (concorrência real, tolerância a falhas, BEAM) — e a transpilação inversa exige decisões de design em cada fronteira semântica: imutabilidade $\rightarrow$ reatribuição, actors $\rightarrow$ threads/sequencial, pattern matching nativo $\rightarrow$ \texttt{case in}, exceções como valores $\rightarrow$ \texttt{raise}/\texttt{rescue}.
 
 \textbf{Palavras-chave:} transpilador, Elixir, Ruby, compiladores, análise semântica, geração de código.
 \end{resumo}
@@ -333,7 +333,6 @@ This report documents the development of a source-to-source compiler (transpiler
 	\item[LSP] Language Server Protocol
 	\item[OTP] Open Telecom Platform
 	\item[REPL] Read-Eval-Print Loop
-	\item[AST] Árvore de Sintaxe Abstrata
 \end{siglas}
 
 % --------------------------------------------------
@@ -362,33 +361,61 @@ This report documents the development of a source-to-source compiler (transpiler
 Este relatório documenta o desenvolvimento de um transpilador de código-fonte Elixir para Ruby, capaz de converter programas escritos em um subconjunto significativo da linguagem Elixir para código Ruby funcional e idiomático. O projeto nasce da necessidade acadêmica de demonstrar domínio sobre as fases clássicas de compilação — análise léxica, sintática, semântica e geração de código — aplicadas a linguagens modernas, de alto nível e com paradigmas funcionais.
 
 \section{Linguagens de Origem e Destino}
-A \textbf{linguagem de origem} é o Elixir (versão 1.15+), especificamente um subconjunto que abrange variáveis com \textit{pattern matching}, funções nomeadas e anônimas, módulos, estruturas de controle (condicionais, repetições, exceções), coleções (listas, tuplas, mapas, MapSet), \textit{comprehensions}, \textit{captures} e interoperação básica com Erlang/OTP (:timer, :ets, :math, :erlang).
+A \textbf{linguagem de origem} é o Elixir (versão 1.15+), especificamente um subconjunto que abrange variáveis com pattern matching, funções nomeadas e anônimas, módulos, estruturas de controle (condicionais, repetições, exceções), coleções (listas, tuplas, mapas, MapSet), comprehensions, captures e interoperação básica com Erlang/OTP (:timer, :ets, :math, :erlang).
 
-A \textbf{linguagem de destino} é o Ruby 3.4+, escolhido por sua sintaxe expressiva, tipagem dinâmica, \textit{closures} nativas (blocos, procs, lambdas) e suporte a \textit{pattern matching} experimental (\texttt{case/in}) e \textit{pin operator} (\texttt{\^{}}), recursos que permitem mapear grande parte das construções Elixir de forma direta e legível.
+A \textbf{linguagem de destino} é o Ruby 3.4+, escolhido por sua sintaxe expressiva, tipagem dinâmica, closures nativas (blocos, procs, lambdas) e suporte a pattern matching experimental (case/in) e pin operator (^), recursos que permitem mapear grande parte das construções Elixir de forma direta e legível.
 
 \section{Justificativa — Por que Transpilar Elixir para Ruby?}
-A proximidade histórica e filosófica entre Elixir e Ruby torna este exercício especialmente relevante. José Valim, criador do Elixir, foi desenvolvedor Ruby proeminente — membro do \textit{Rails Core Team}, autor de \textit{gems} amplamente utilizadas como \texttt{Devise} e \texttt{Simple Form}. Ele criou o Elixir justamente porque o Ruby não oferecia o que ele precisava: concorrência real via \textit{lightweight processes}, tolerância a falhas via \textit{supervision trees}, imutabilidade por padrão e a robustez da VM BEAM (herdada do Erlang/OTP).
+A proximidade histórica e filosófica entre Elixir e Ruby torna este exercício especialmente relevante. José Valim, criador do Elixir, foi desenvolvedor Ruby proeminente — membro do Rails Core Team, autor de gems amplamente utilizadas como Devise e Simple Form. Ele criou o Elixir justamente porque o Ruby não oferecia o que ele precisava: concorrência real via lightweight processes, tolerância a falhas via supervision trees, imutabilidade por padrão e a robustez da VM BEAM (herdada do Erlang/OTP).
 
-Valim amava a expressividade do Ruby, mas esbarrava nas limitações do \textit{Global VM Lock} (GVL) e na ausência de processos supervisionados. Em vez de abandonar o ecossistema, ele criou uma linguagem com ``alma Ruby'' rodando sobre a BEAM. Este transpilador inverte o fluxo: leva código Elixir de volta para Ruby, demonstrando que, apesar das diferenças de \textit{runtime}, a superfície sintática e semântica compartilha \textit{DNA} comum. É um exercício de interoperabilidade conceitual — útil para migração gradual, prototipagem, ensino de compiladores e compreensão das \textit{trade-offs} entre \textit{actor model} (Elixir) e \textit{threaded OO} (Ruby).
+Valim amava a expressividade do Ruby, mas esbarrava nas limitações do Global VM Lock (GVL) e na ausência de processos supervisionados. Em vez de abandonar o ecossistema, ele criou uma linguagem com ``alma Ruby'' rodando sobre a BEAM. Este transpilador inverte o fluxo: leva código Elixir de volta para Ruby, demonstrando que, apesar das diferenças de runtime, a superfície sintática e semântica compartilha DNA comum. É um exercício de interoperabilidade conceitual — útil para migração gradual, prototipagem, ensino de compiladores e compreensão das trade-offs entre actor model (Elixir) e threaded OO (Ruby).
 
 \section{Metodologia}
-O desenvolvimento seguiu abordagem incremental por fases de compilador: primeiro o \textit{lexer}, depois o \textit{parser}, então a análise semântica e por fim o \textit{codegen}. Cada fase foi validada com testes unitários isolados antes da integração. Os 13 programas em \texttt{exemplos-origem/} não guiaram o desenvolvimento — serviram apenas como validação final e regressão, expondo lacunas que foram corrigidas nas últimas iterações.
+O desenvolvimento seguiu abordagem incremental por fases de compilador: primeiro o lexer, depois o parser, então a análise semântica e por fim o codegen. Cada fase foi validada com testes unitários isolados antes da integração. Os 13 programas em \texttt{exemplos-origem/} não guiaram o desenvolvimento — serviram apenas como validação final e regressão, expondo lacunas que foram corretas nas últimas iterações.
 
-Para executar a suíte de testes:
-\begin{lstlisting}[style=ebnf, caption={Comandos para compilação e testes}, label={lst:comandos-testes}]
-# PowerShell: configurar PATH para OTP/Elixir
-$otp = "$env:USERPROFILE\.elixir-install\installs\otp\29.1\bin"
-$elx = "$env:USERPROFILE\.elixir-install\installs\elixir\1.20.5-otp-29\bin"
-$env:PATH = "$otp;$elx;$env:PATH"
+\subsubsection{Pré-requisitos}
+Elixir 1.14+ / Erlang/OTP 25+ e Ruby 3.0+ instalados e no \texttt{PATH}.
 
-# Compilar e testar
+\subsubsection{Instalação (oficial)}
+\begin{itemize}
+    \item \textbf{Elixir + Erlang/OTP:}
+    \begin{itemize}
+        \item \textit{Windows:} Baixe o instalador em \url{https://elixir-lang.org/install.html\#windows} (inclui Erlang/OTP) ou use \texttt{choco install elixir} / \texttt{scoop install elixir}
+        \item \textit{macOS:} \texttt{brew install elixir} (instala Erlang automaticamente)
+        \item \textit{Linux (Ubuntu/Debian):} Via repositório Erlang Solutions:
+        \begin{lstlisting}[style=ebnf]
+wget https://packages.erlang-solutions.com/erlang-solutions_2.0_all.deb && sudo dpkg -i erlang-solutions_2.0_all.deb
+sudo apt-get update && sudo apt-get install esl-erlang elixir
+        \end{lstlisting}
+        \item \textit{Docker:} \texttt{docker run -it --rm elixir:1.15} (imagem oficial)
+    \end{itemize}
+    \item \textbf{Ruby 3.0+:}
+    \begin{itemize}
+        \item \textit{Windows:} RubyInstaller em \url{https://rubyinstaller.org/downloads/} (versão "with Devkit" recomendada)
+        \item \textit{macOS:} \texttt{brew install ruby} (ou rbenv/rvm para múltiplas versões)
+        \item \textit{Linux:} \texttt{sudo apt-get install ruby-full} (Ubuntu/Debian) ou rbenv/rvm
+        \item \textit{Docker:} \texttt{docker run -it --rm ruby:3.2}
+    \end{itemize}
+    \item \textbf{Verificar instalação:}
+    \begin{lstlisting}[style=ebnf]
+elixir --version    # Elixir 1.14+, OTP 25+
+ruby --version      # Ruby 3.0+
+    \end{lstlisting}
+\end{itemize}
+
+\subsubsection{Compilar e testar}
+\begin{lstlisting}[style=ebnf, caption={Comandos para compilação, testes e transpilação}, label={lst:comandos-execucao}]
+# Compilar
 mix compile
-mix test            # 73 testes unitários (codegen, parser, semântico)
-\end{lstlisting}
 
-Para transpilar e executar um exemplo:
-\begin{lstlisting}[style=ebnf, caption={Comandos para transpilação e execução}, label={lst:comandos-transpilar}]
+# Testes (72/73 passam; 1 falha esperada: teste que aguardava 'for' não suportado)
+mix test
+
+# Transpilar um arquivo
 mix transpilar exemplos-origem/07_mdc.exs
+# Gera exemplos-origem/07_mdc.rb
+
+# Executar Ruby gerado
 ruby exemplos-origem/07_mdc.rb
 \end{lstlisting}
 
@@ -403,30 +430,30 @@ Este relatório segue a estrutura clássica de compiladores: fundamentação te�
 Transpilação (\textit{source-to-source compilation}) converte código entre linguagens de mesmo nível de abstração, preservando a estrutura algorítmica. Diferente de compilação para \textit{bytecode} ou código de máquina, o artefato final é código-fonte legível na linguagem alvo, o que exige mapeamentos semânticos cuidadosos — não basta traduzir sintaxe, é preciso preservar comportamento.
 
 \section{Diferenças Semânticas: Elixir vs Ruby}
-Elixir é uma linguagem funcional, imutável por padrão, com concorrência baseada no modelo de atores (processos leves isolados, comunicação por passagem de mensagens) rodando sobre a BEAM. Ruby é multi-paradigma, orientado a objetos, mutável, com threads nativas limitadas pelo GVL. Em Elixir, funções são cidadãs de primeira classe com aridade múltipla e \textit{pattern matching} nos parâmetros; em Ruby, \textit{closures} existem como blocos, procs e lambdas, mas sempre com aridade única e sem \textit{pattern matching} nativo nos argumentos. Exceções em Elixir são valores que podem ser casados em \texttt{rescue}; em Ruby, \texttt{raise}/\texttt{rescue} é o único mecanismo. Módulos Elixir são \textit{namespaces} de funções; módulos Ruby são \textit{mixins} para classes. Estas diferenças ditam cada decisão de mapeamento no \textit{codegen}.
+Elixir é uma linguagem funcional, imutável por padrão, com concorrência baseada no modelo de atores (processos leves isolados, comunicação por passagem de mensagens) rodando sobre a BEAM. Ruby é multi-paradigma, orientado a objetos, mutável, com threads nativas limitadas pelo GVL. Em Elixir, funções são cidadãs de primeira classe com aridade múltipla e pattern matching nos parâmetros; em Ruby, closures existem como blocos, procs e lambdas, mas sempre com aridade única e sem pattern matching nativo nos argumentos. Exceções em Elixir são valores que podem ser casados em \texttt{rescue}; em Ruby, \texttt{raise}/\texttt{rescue} é o único mecanismo. Módulos Elixir são namespaces de funções; módulos Ruby são mixins para classes. Estas diferenças ditam cada decisão de mapeamento no codegen.
 
 \section{Abordagens das Fases de Análise}
-A \textbf{análise léxica} foi implementada com \textit{lexer} escrito à mão (\textit{hand-written}) usando expressões regulares, retornando tokens tipados (\texttt{\%Token\{type, lexeme, line, col\}}). Optou-se por não usar geradores (como \texttt{leex}) para manter controle total sobre mensagens de erro com posição exata (linha/coluna) e facilitar a adição de tokens específicos como \texttt{\~s} \textit{sigils}, \texttt{\^{}} \textit{pin}, \texttt{<-} \textit{left arrow} e \texttt{\&} \textit{capture}.
+A \textbf{análise léxica} foi implementada com lexer escrito à mão (\textit{hand-written}) usando expressões regulares, retornando tokens tipados (\texttt{\%Token\{type, lexeme, line, col\}}). Optou-se por não usar geradores (como \texttt{leex}) para manter controle total sobre mensagens de erro com posição exata (linha/coluna) e facilitar a adição de tokens específicos como \texttt{\~s} sigils, \texttt{\^{}} pin, \texttt{<-} left arrow e \texttt{\&} capture.
 
-A \textbf{análise sintática} utiliza \textit{recursive descent} com precedência de operadores (estilo Pratt simplificado). A escolha por \textit{parser} manual, em vez de \texttt{yecc}/\textit{parser generator}, deu flexibilidade para tratar construções não-LL(1) como \texttt{fn} sem parênteses, \texttt{def} com \textit{guards} \textit{inline}, \texttt{with} com múltiplas cláusulas e a ambiguidade entre chamada de função e tupla. A precedência é codificada em tabela (módulo \texttt{Ast.precedencia/0}), permitindo expressões binárias aninhadas sem recursão infinita.
+A \textbf{análise sintática} utiliza recursive descent com precedência de operadores (estilo Pratt simplificado). A escolha por parser manual, em vez de \texttt{yecc}/parser generator, deu flexibilidade para tratar construções não-LL(1) como \texttt{fn} sem parênteses, \texttt{def} com guards inline, \texttt{with} com múltiplas cláusulas e a ambiguidade entre chamada de função e tupla. A precedência é codificada em tabela (módulo \texttt{Ast.precedencia/0}), permitindo expressões binárias aninhadas sem recursão infinita.
 
-A \textbf{análise semântica} roda em \textit{single-pass} com \textit{environment} (\texttt{MapSet} de variáveis ligadas). A decisão por \textit{single-pass}, em vez de múltiplas passagens, simplifica a arquitetura e atende ao escopo: inferência de escopo léxico, detecção de variáveis não utilizadas (\textit{warning}), validação de alvos de atribuição (rejeita \texttt{1 = x}), e agrupamento de cláusulas de função por nome para decidir visibilidade (público se qualquer cláusula é \texttt{def}, privado só se todas são \texttt{defp}). O ambiente é passado implicitamente e atualizado a cada \textit{binding} de \textit{pattern} — \texttt{case}, \texttt{fn}, \texttt{with}, atribuição \textit{destructuring} e parâmetros de função.
+A \textbf{análise semântica} roda em single-pass com environment (MapSet de variáveis ligadas). A decisão por single-pass, em vez de múltiplas passagens, simplifica a arquitetura e atende ao escopo: inferência de escopo léxico, detecção de variáveis não utilizadas (warning), validação de alvos de atribuição (rejeita \texttt{1 = x}), e agrupamento de cláusulas de função por nome para decidir visibilidade (público se qualquer cláusula é def, privado só se todas são defp). O ambiente é passado implicitamente e atualizado a cada binding de pattern — case, fn, with, atribuição destruturing e parâmetros de função.
 
 \section{Geração de Código}
-O \textit{codegen} segue o padrão \textit{Visitor} sobre a AST, gerando strings Ruby com indentação controlada. A estratégia é mapeamento direto nó-a-nó: expressões viram expressões Ruby equivalentes, \textit{statements} viram \textit{statements}, blocos viram blocos. Capturas \texttt{\&} viram lambdas \texttt{->(args)\{...\}} com \textit{placeholders} \texttt{p1}, \texttt{p2}...; \texttt{case}/\texttt{cond} viram \texttt{case in}/\texttt{elsif} encadeados; módulos viram \texttt{module ... end} aninhados. Uma tabela de mapeamentos (\texttt{chamada\_modulo/4}, \texttt{chamada\_erlang/4}) trata chamadas de biblioteca padrão (Kernel, Enum, Map, Float, Integer, String, Task) e módulos Erlang (:timer, :math, :ets, :erlang), convertendo para equivalentes Ruby idiomáticos (ex.: \texttt{Enum.map} $\rightarrow$ \texttt{.map}, \texttt{:math.sqrt} $\rightarrow$ \texttt{Math.sqrt}, \texttt{:ets} $\rightarrow$ \textit{Hash} global). O \textit{codegen} evita geração de código que exigiria \textit{runtime} customizado — tudo deve rodar em Ruby padrão.
+O codegen segue o padrão Visitor sobre a AST, gerando strings Ruby com indentação controlada. A estratégia é mapeamento direto nó-a-nó: expressões viram expressões Ruby equivalentes, statements viram statements, blocos viram blocos. Capturas \texttt{\&} viram lambdas \texttt{->(args)\{...\}} com placeholders \texttt{p1}, \texttt{p2}...; case/cond viram case in/elsif encadeados; módulos viram module ... end aninhados. Uma tabela de mapeamentos (chamada_modulo/4, chamada_erlang/4) trata chamadas de biblioteca padrão (Kernel, Enum, Map, Float, Integer, String, Task) e módulos Erlang (:timer, :math, :ets, :erlang), convertendo para equivalentes Ruby idiomáticos (ex.: Enum.map → .map, :math.sqrt → Math.sqrt, :ets → Hash global). O codegen evita geração de código que exigiria runtime customizado — tudo deve rodar em Ruby padrão.
 
 % ==================================================
 \chapter{Arquitetura da Solução}
 % ==================================================
 
 \section{Visão Geral dos Módulos}
-O transpilador organiza-se em quatro módulos principais, cada um responsável por uma fase do \textit{pipeline}, mais a tarefa Mix de linha de comando:
+O transpilador organiza-se em quatro módulos principais, cada um responsável por uma fase do pipeline, mais a tarefa Mix de linha de comando:
 
 \begin{itemize}
 	\item \texttt{lib/transpilador/lexer.ex} — análise léxica, entrada: string Elixir, saída: lista de \texttt{\%Token\{}}
-	\item \texttt{lib/transpilador/ast.ex} — \textit{parser} \textit{recursive descent}, entrada: tokens, saída: AST (tuplas etiquetadas)
-	\item \texttt{lib/transpilador/semantico.ex} — análise semântica \textit{single-pass}, entrada: AST + env inicial, saída: AST anotado + env final ou erro
-	\item \texttt{lib/transpilador/codegen.ex} — \textit{codegen} \textit{visitor}, entrada: AST, saída: string Ruby
+	\item \texttt{lib/transpilador/ast.ex} — parser recursive descent, entrada: tokens, saída: AST (tuplas etiquetadas)
+	\item \texttt{lib/transpilador/semantico.ex} — análise semântica single-pass, entrada: AST + env inicial, saída: AST anotado + env final ou erro
+	\item \texttt{lib/transpilador/codegen.ex} — codegen visitor, entrada: AST, saída: string Ruby
 	\item \texttt{lib/mix/tasks/transpilar.ex} — CLI \texttt{mix transpilar arquivo.exs}
 \end{itemize}
 
@@ -437,10 +464,10 @@ O fluxo de dados é linear e unidirecional:
 	Código Elixir (.exs) $\rightarrow$ [Lexer] $\rightarrow$ Tokens $\rightarrow$ [Parser] $\rightarrow$ AST $\rightarrow$ [Semântico] $\rightarrow$ AST + Env $\rightarrow$ [Codegen] $\rightarrow$ Código Ruby (.rb) $\rightarrow$ Execução via \texttt{ruby arquivo.rb}
 \end{center}
 
-Cada fase é pura (sem efeitos colaterais) e testável isoladamente. Erros léxicos, sintáticos ou semânticos interrompem o \textit{pipeline} com mensagem contextualizada (arquivo, linha, coluna).
+Cada fase é pura (sem efeitos colaterais) e testável isoladamente. Erros léxicos, sintáticos ou semânticos interrompem o pipeline com mensagem contextualizada (arquivo, linha, coluna).
 
 \section{Representação Intermediária (AST)}
-A AST é representada como tuplas etiquetadas (\textit{tagged tuples}), escolha idiomática em Elixir/Erlang que dispensa \textit{structs} formais e facilita \textit{pattern matching} no \textit{codegen} e semântico. Os nós principais estão organizados por categoria:
+A AST é representada como tuplas etiquetadas (tagged tuples), escolha idiomática em Elixir/Erlang que dispensa structs formais e facilita pattern matching no codegen e semântico. Os nós principais estão organizados por categoria:
 
 \textbf{Programa e módulos:} \texttt{\{:program, corpo\}}, \texttt{\{:block, stmts\}}, \texttt{\{:defmodule, nome, corpo\}}, \texttt{\{:alias, caminho, apelido\}}.
 
@@ -452,80 +479,123 @@ A AST é representada como tuplas etiquetadas (\textit{tagged tuples}), escolha 
 
 \textbf{Controle de fluxo:} \texttt{\{:if, cond, then, else\}}, \texttt{\{:case, expr, clausulas\}}, \texttt{\{:cond, clausulas\}}, \texttt{\{:with, clausulas, corpo, else\}}, \texttt{\{:try, corpo, resgates, after\}}, \texttt{\{:while, cond, corpo\}}, \texttt{\{:for, geradores, filtros, corpo\}}, \texttt{\{:rescue\_clause, padrao, corpo\}}.
 
-\textbf{Capturas e \textit{patterns} avançados:} \texttt{\{:capture, expr\}}, \texttt{\{:capture\_ref, alvo, aridade\}}, \texttt{\{:placeholder, n\}}, \texttt{\{:pin, expr\}}, \texttt{\{:grouping, expr\}}.
+\textbf{Capturas e patterns avançados:} \texttt{\{:capture, expr\}}, \texttt{\{:capture\_ref, alvo, aridade\}}, \texttt{\{:placeholder, n\}}, \texttt{\{:pin, expr\}}, \texttt{\{:grouping, expr\}}.
 
-Esta representação é deliberadamente próxima da sintaxe concreta (\textit{concrete syntax tree} com desambiguação), o que simplifica o \textit{codegen} — cada nó sabe como se renderizar em Ruby sem transformações intermediárias complexas.
+Esta representação é deliberadamente próxima da sintaxe concreta (concrete syntax tree com desambiguação), o que simplifica o codegen — cada nó sabe como se renderizar em Ruby sem transformações intermediárias complexas.
 
 \section{Gerenciamento de Estado na Análise Semântica}
-O módulo \texttt{Semantico} mantém um \textit{environment} (\texttt{env}) implementado como \texttt{MapSet} de nomes de variáveis atualmente em escopo. A função central \texttt{inferir/2} recebe um nó da AST e o \texttt{env} atual, retorna \texttt{\{:ok, env\_atualizado\}} ou \texttt{\{:error, mensagem\}}.
+O módulo Semantico mantém um environment (env) implementado como MapSet de nomes de variáveis atualmente em escopo. A função central inferir/2 recebe um nó da AST e o env atual, retorna \texttt{\{:ok, env\_atualizado\}} ou \texttt{\{:error, mensagem\}}.
 
 As operações principais são:
 \begin{itemize}
-	\item \textbf{Binding de patterns:} \texttt{inferir\_padrao/2} extrai variáveis de \textit{patterns} complexos (tuplas, listas, cons, maps, list\_com\_cauda) e as adiciona ao \texttt{env}. \texttt{variaveis\_padrao/1} lista os nomes ligados (ignora \texttt{\_}).
-	\item \textbf{Validação de atribuição:} \texttt{vincular/2} usa \texttt{validar\_alvo/1} para garantir que o lado esquerdo de \texttt{=} é um alvo válido (variável simples ou \textit{pattern} \textit{destructuring}).
-	\item \textbf{Escopo de funções:} \texttt{agrupar\_defs/1} agrupa cláusulas por nome (string), não por \texttt{\{tipo,nome\}}. \texttt{privado?/1} decide visibilidade: público se existe ao menos um \texttt{def}, privado se todos são \texttt{defp}. Isso resolve o caso real de módulos com \texttt{def} e \texttt{defp} misturados para a mesma função em aridades diferentes.
-	\item \textbf{Detecção de \textit{unused}:} ao final de cada bloco, variáveis no \texttt{env} que não foram lidas geram \textit{warning} (não bloqueia transpilação).
+	\item \textbf{Binding de patterns:} inferir\_padrao/2 extrai variáveis de patterns complexos (tuplas, listas, cons, maps, list\_com\_cauda) e as adiciona ao env. variaveis\_padrao/1 lista os nomes ligados (ignora \texttt{\_}).
+	\item \textbf{Validação de atribuição:} vincular/2 usa validar\_alvo/1 para garantir que o lado esquerdo de \texttt{=} é um alvo válido (variável simples ou pattern destruturing).
+	\item \textbf{Escopo de funções:} agrupar\_defs/1 agrupa cláusulas por nome (string), não por \texttt{\{tipo,nome\}}. privado?/1 decide visibilidade: público se existe ao menos um def, privado se todos são defp. Isso resolve o caso real de módulos com def e defp misturados para a mesma função em aridades diferentes.
+	\item \textbf{Detecção de unused:} ao final de cada bloco, variáveis no env que não foram lidas geram warning (não bloqueia transpilação).
 \end{itemize}
 
-O \textit{environment} é imutável e passado explicitamente — não há estado global —, o que garante determinismo e facilita testes.
+O environment é imutável e passado explicitamente — não há estado global —, o que garante determinismo e facilita testes.
 
 % ==================================================
 \chapter{Implementação dos Construtos da Linguagem}
 % ==================================================
 
 \section{Variáveis e Atribuição}
-A atribuição simples \texttt{x = 1} mapeia diretamente para \texttt{x = 1} em Ruby. O \textit{destructuring} é o ponto mais sofisticado: tuplas \texttt{\{a, b\} = \{:ok, 42\}} viram atribuição múltipla \texttt{a, b = [:ok, 42]}; listas com cons \texttt{[h | t] = [1,2,3]} viram \texttt{h, *t = [1,2,3]} (\textit{splat} Ruby). O \textit{pin operator} \texttt{\^{}var} em \textit{patterns} (\texttt{case x do \{\^{}chave, v\} -> ... end}) usa o \textit{pin operator} nativo do Ruby 3 (\texttt{in [...] \^{}chave}), que impede \textit{re-binding} e força comparação com o valor existente. A validação semântica (\texttt{validar\_alvo/1}) aceita variáveis simples, tuplas, listas, cons e maps como alvos; rejeita literais, chamadas e expressões arbitrárias.
+A tradução de atribuições e variáveis exige transformar a semântica funcional de ligações imutáveis do Elixir na atribuição reatribuível do Ruby. Enquanto atribuições simples como \texttt{x = 1} possuem equivalência direta, o desestruturamento (pattern matching) requer transformações sintáticas específicas para preservar o comportamento original sem adicionar sobrecarga em tempo de execução.
 
 \section{Entrada e Saída Padrão}
-\texttt{IO.puts/1} $\rightarrow$ \texttt{puts}; \texttt{IO.inspect/2} $\rightarrow$ \texttt{pp} ou \texttt{puts("label: \#{x.inspect}")}; \texttt{IO.gets/1} e \texttt{Kernel.gets/0} $\rightarrow$ \texttt{print(prompt); gets\&.chomp}. A opção \texttt{label:} do \texttt{inspect} é ignorada no mapeamento simples, mas o \textit{codegen} preserva a chamada para que o programador possa ajustar manualmente se necessário.
+As funções de entrada e saída padrão do Elixir (disponíveis nos módulos IO e Kernel) são mapeadas para as funções nativas do Kernel do Ruby. Essa abordagem simplifica a execução e mantém o código gerado idiomático, traduzindo chamadas como \texttt{IO.puts/1} para \texttt{puts} e \texttt{IO.gets/1} para combinações de \texttt{print} e \texttt{gets.chomp}.
 
 \section{Expressões Aritméticas}
-Os quatro operadores básicos (\texttt{+}, \texttt{-}, \texttt{*}, \texttt{/}) mapeiam 1:1. \texttt{div(a,b)} (divisão inteira) $\rightarrow$ \texttt{a.div(b)} (\texttt{Integer\#div} do Ruby 3). \texttt{rem(a,b)} (resto) $\rightarrow$ \texttt{a \% b}. O operador \texttt{\%} em Elixir também é resto, mapeado para \texttt{\%} em Ruby. Precedência e associatividade são preservadas pela tabela do \textit{parser}.
+A avaliação de expressões aritméticas preserva a precedência e associatividade padrão através da tabela de precedência do parser. Os operadores aritméticos infixos de base (\texttt{+}, \texttt{-}, \texttt{*}, \texttt{/}) possuem equivalência 1:1. No entanto, operações específicas como a divisão inteira (\texttt{div/2}) e o resto da divisão (\texttt{rem/2}) exigem conversão para os métodos equivalentes em Ruby, como o método \texttt{Integer\#div} e o operador \texttt{\%}.
 
 \section{Expressões Lógicas}
-\texttt{and}/\texttt{\&\&} $\rightarrow$ \texttt{\&\&}; \texttt{or}/\texttt{||} $\rightarrow$ \texttt{||}; \texttt{not}/\texttt{!} $\rightarrow$ \texttt{!}. Todos com curto-circuito em ambas as linguagens. Funções de guarda como \texttt{is\_integer/1}, \texttt{is\_list/1}, \texttt{is\_map/1}, \texttt{is\_atom/1}, \texttt{is\_binary/1}, \texttt{is\_nil/1} são mapeadas para lambdas Ruby nativas via \texttt{kernel\_lambda/1} (ex.: \texttt{->(x)\{ x.is\_a?(Integer) \}}), permitindo uso em \textit{captures} (\texttt{\&is\_integer/1}) e \texttt{Enum.all?(list, \&is\_integer/1)}.
+As operações lógicas booleanas e de curto-circuito (\texttt{and}, \texttt{or}, \texttt{not}, \texttt{\&\&}, \texttt{||}, \texttt{!}) são traduzidas para os operadores lógicos correspondentes em Ruby. Adicionalmente, as funções de verificação de tipo de guarda do Elixir (como \texttt{is\_integer/1}, \texttt{is\_list/1} e \texttt{is\_map/1}) são encapsuladas como lambdas em Ruby usando o mecanismo kernel\_lambda/1, permitindo que sejam passadas como argumentos de alta ordem ou aplicadas diretamente.
 
 \section{Estruturas Condicionais}
-\texttt{if/else} $\rightarrow$ \texttt{if ... elsif ... else ... end}. \texttt{case} $\rightarrow$ \texttt{case expr in pattern ... else ... end} (\textit{pattern matching} Ruby 2.7+). \texttt{cond} $\rightarrow$ cadeia \texttt{if/elsif/else}. \texttt{with} (encadeamento de \textit{matches} com parada no primeiro que falha) $\rightarrow$ \texttt{if} aninhados com variável temporária \texttt{\_\_with}, \texttt{else} opcional retorna o valor que não casou. \texttt{try/rescue/after} $\rightarrow$ \texttt{begin ... rescue ZeroDivisionError ... ensure ... end}. Mapeamento de exceções: \texttt{ArithmeticError} $\rightarrow$ \texttt{ZeroDivisionError} (ex.: \texttt{rem(x,0)}), \texttt{ArgumentError} $\rightarrow$ \texttt{ArgumentError}, \texttt{RuntimeError} $\rightarrow$ \texttt{RuntimeError}; outras $\rightarrow$ \texttt{StandardError}.
+As estruturas de controle condicional do Elixir oferecem construções expressivas que encontram correspondência direta nas versões modernas do Ruby (2.7+ e 3.x). Blocos if/else são mapeados para if/elsif/else; a construção cond é traduzida em uma cadeia de condições if/elsif; e o comando case alavanca o suporte nativo do Ruby a pattern matching via case ... in. A instrução macro with é reescrita como uma sequência de validações condicionais aninhadas com variáveis temporárias auxiliares.
 
 \section{Estruturas de Repetição}
-\texttt{while cond do ... end} $\rightarrow$ \texttt{while cond ... end}. \texttt{for} \textit{comprehensions} (\texttt{for a <- list, b <- list, a < b, do: \{a,b\}}) $\rightarrow$ \texttt{list.product(list).select\{|a,b| a<b\}.map\{|a,b|[a,b]\}}. Funções \texttt{Enum.*} mapeiam para equivalentes \texttt{Array/Enumerable} Ruby: \texttt{each}, \texttt{map}, \texttt{filter}/\texttt{reject}, \texttt{any?}/\texttt{all?}, \texttt{find}, \texttt{count}, \texttt{reduce} (com ou sem acumulador inicial), \texttt{sort} (asc/desc literal ou variável — \textit{dispatch} \textit{runtime} via \texttt{respond\_to?(:call)}), \texttt{chunk\_every} $\rightarrow$ \texttt{each\_slice}, \texttt{frequencies} $\rightarrow$ \texttt{tally}, \texttt{split\_with} $\rightarrow$ \texttt{partition}.
+Laços de repetição explícitos e compreenções em Elixir são convertidos tanto para estruturas de repetição imperativas (while) quanto para métodos da API Enumerable do Ruby. Compreensões da forma \texttt{for a <- list, do: ...} utilizam combinações de métodos de produto cartesiano (product), filtragem (select) e mapeamento (map).
 
 \section{Funções}
-Funções nomeadas (\texttt{def}/\texttt{defp}) com parâmetros posicionais, \textit{defaults} (\texttt{x \textbackslash\textbackslash 1}) e \textit{guards} (\texttt{when}) geram \texttt{def self.nome(args, opts=default)} com \texttt{if} interno para \textit{guards}. Múltiplas cláusulas mesmo nome/aridade diferente são agrupadas por nome; cláusulas ordenadas por aridade decrescente (mais específica primeiro). Visibilidade: \texttt{public} (padrão) ou \texttt{private :nome} se todas cláusulas são \texttt{defp}. Funções anônimas \texttt{fn x, y -> x+y end} $\rightarrow$ \texttt{->(x,y)\{ x+y \}}. Capturas \texttt{\&}:
+A definição de funções nomeadas no Elixir acomoda aridade múltipla, valores padrão (\texttt{\textbackslash\textbackslash}) e cláusulas de guarda (when). No Ruby, essas cláusulas são consolidadas sob um único método de classe (def self.nome), no qual ramificações condicionais internas derivam o comportamento correto com base nos argumentos passados. As funções anônimas (fn ... end) e as sintaxes de captura (\texttt{\&}) são convertidas em lambdas do Ruby (\texttt{->(args) \{ ... \}}) ou referências de método (method(:nome)).  
+
 \begin{itemize}
-	\item \textit{Placeholders} \texttt{\&1}, \texttt{\&2} $\rightarrow$ parâmetros \texttt{p1}, \texttt{p2} na lambda gerada.
+	\item Placeholders \texttt{\&1}, \texttt{\&2} $\rightarrow$ parâmetros \texttt{p1}, \texttt{p2} na lambda gerada.
 	\item \texttt{\&(expr)} $\rightarrow$ \texttt{->(p1...)\{ expr \}}.
 	\item \texttt{\&Mod.fun/arity} $\rightarrow$ \texttt{Mod.method(:fun)}.
 	\item \texttt{\&local/arity} $\rightarrow$ \texttt{method(:local)}.
 	\item \texttt{\&fun(args)} $\rightarrow$ \texttt{->(*args)\{ fun(*args) \}}.
-	\item Kernel \textit{builtins} capturados (\texttt{\&is\_integer/1}, etc.) $\rightarrow$ lambdas nativas via \texttt{kernel\_lambda/1}.
+	\item Kernel builtins capturados (\texttt{\&is\_integer/1}, etc.) $\rightarrow$ lambdas nativas via \texttt{kernel\_lambda/1}.
 \end{itemize}
 
 \section{Módulos e Aliases}
-\texttt{defmodule A.B.C do ... end} $\rightarrow$ \texttt{module A; module B; module C; ... end; end; end}. \texttt{alias Modulo.Long, as: Curto} registra no ambiente semântico; usos posteriores resolvem para \texttt{Curto}.
+A declaração de módulos com nomes aninhados (ex.: defmodule A.B.C) é desestruturada na árvore de módulos correspondente no Ruby (module A; module B; module C; ... end; end; end). A diretiva alias é registrada no ambiente semântico durante a compilação, permitindo a resolução dos qualificadores de módulo para os seus respectivos apelidos no código gerado.
 
 \section{Tratamento de Exceções}
-Cobertura na Seção 4.5 (\texttt{try/rescue/after}). \texttt{raise "msg"} $\rightarrow$ \texttt{raise RuntimeError, "msg"}. \texttt{throw}/\texttt{catch} não suportado.
+O tratamento de exceções com try/rescue/after é convertido diretamente no bloco begin/rescue/ensure do Ruby. As exceções do Elixir são mapeadas para as suas classes equivalentes na hierarquia do Ruby, convertendo ArithmeticError para ZeroDivisionError, ArgumentError para ArgumentError e mantendo exceções genéricas sob StandardError.
 
 \section{Estruturas de Dados}
-Listas \texttt{[1,2,3]} $\rightarrow$ \texttt{[1,2,3]}. Cons \texttt{[h|t]} $\rightarrow$ \textit{pattern} \texttt{h, *t = ...} (atribuição) ou AST \texttt{\{:list\_com\_cauda, [h], t\}} (expressão). Tuplas \texttt{\{:ok, 42\}} $\rightarrow$ \texttt{[:ok, 42]} (arrays Ruby). Maps \texttt{\%\{a: 1\}} $\rightarrow$ \texttt{\{a: 1\}} (Hash com chaves \textit{Symbol}). Map update \texttt{\%\{m | a: 2\}} $\rightarrow$ \texttt{m.merge(a: 2)}. \texttt{Map.fetch!(m,k)} $\rightarrow$ \texttt{m.fetch(k)}. \texttt{Map.get(m,k,default)} $\rightarrow$ \texttt{m.fetch(k, default)}. \texttt{MapSet.new/put/member?/delete/size/to\_list} $\rightarrow$ \texttt{Set.new/add/include?/delete/size/to\_a}.
+As coleções nativas do Elixir possuem mapeamentos equivalentes na biblioteca padrão do Ruby: listas e tuplas viram Array; mapas (\texttt{\%\{\dots\}}) viram Hash; e a estrutura MapSet é traduzida para a classe Set do Ruby. As atualizações funcionais de mapa (\texttt{\%\{mapa | chave: valor\}}) utilizam o método merge para garantir imutabilidade no contexto gerado.
 
 \section{Interop Erlang/OTP}
-\texttt{:timer.tc(fun)} $\rightarrow$ \texttt{[0, (fun).call]} (aproximação: tempo zero + resultado). \texttt{:math.sqrt(x)} $\rightarrow$ \texttt{Math.sqrt(x)}. \texttt{:ets.new(:nome, opts)} $\rightarrow$ \texttt{\$\_\_ets\_nome = \{\}} (Hash global). \texttt{:ets.lookup(:nome, k)} $\rightarrow$ \texttt{\$\_\_ets\_nome.key?(k) ? [[k, \$\_\_ets\_nome[k]]] : []}. \texttt{:ets.insert(:nome, \{k,v\})} $\rightarrow$ \texttt{\_\_k,\_\_v = [k,v]; \$\_\_ets\_nome[\_\_k]=\_\_v}. \texttt{:erlang.garbage\_collect()} $\rightarrow$ \texttt{GC.start}. A emulação \texttt{:ets} é puramente local, não persistente, não distribuída — serve apenas para os exemplos de validação.
+Para chamadas de funções da plataforma Erlang/OTP (como os módulos :math, :timer, :ets e :erlang), o gerador de código implementa emulações puras em Ruby. Por exemplo, chamadas ao módulo de matemática :math.sqrt/1 são redirecionadas para Math.sqrt, e operações com tabelas ETS (:ets.new, :ets.insert, :ets.lookup) são emuladas através de instâncias de tabelas Hash globais.
 
 % ==================================================
 \chapter{Mapeamentos Específicos (Elixir $\rightarrow$ Ruby)}
 % ==================================================
 
 \section{Kernel / Funções Built-in}
-Tabela centralizada em \texttt{codegen.ex} na função \texttt{chamada\_modulo/4} e \texttt{kernel\_lambda/1}. Exemplos: \texttt{abs} $\rightarrow$ \texttt{.abs}; \texttt{round} $\rightarrow$ \texttt{.round}; \texttt{Float.parse}/\texttt{Integer.parse} $\rightarrow$ \textit{wrapper} \texttt{parse\_ruby/3} retornando \texttt{[valor, ""]} ou \texttt{:error}; \texttt{to\_string} $\rightarrow$ \texttt{.to\_s}; \texttt{is\_map\_key} $\rightarrow$ \texttt{.key?}; \texttt{inspect} (com ou sem \textit{opts}) $\rightarrow$ \texttt{.inspect}.
+A tradução dos módulos centrais do Elixir para Ruby é realizada através de regras de transformação centralizadas no gerador de código (módulo Codegen). A tabela comparativa a seguir resume as principais equivalências entre as APIs das duas linguagens:
+
+\begin{table}[htbp]
+	\centering
+	\caption{Principais equivalências Elixir $\rightarrow$ Ruby}
+	\label{tab:mapeamentos}
+	\begin{tabular}{lll}
+		\toprule
+		\textbf{Categoria / Módulo} & \textbf{Sintaxe Elixir} & \textbf{Equivalente em Ruby} \\
+		\midrule
+		Kernel / Built-ins & IO.puts(x) / to\_string(x) & puts(x) / x.to\_s \\
+		Enum / Iteração & Enum.map(l, fun) / Enum.reduce(l, acc, fun) & l.map(\&fun) / l.reduce(acc, \&fun) \\
+		Map / Coleções & Map.get(m, k, default) / Map.put(m, k, v) & m.fetch(k, default) / m.merge(\{k => v\}) \\
+		Erlang / OTP & :math.sqrt(x) / :erlang.garbage\_collect() & Math.sqrt(x) / GC.start \\
+		\bottomrule
+	\end{tabular}
+\end{table}
+
+\section{Exemplos Práticos de Transpilação (Antes e Depois)}
+Para ilustrar o resultado prático da transpilação, o código a seguir apresenta o mapeamento de construções de funções nomeadas com pattern matching e cláusulas de guarda do Elixir para o código Ruby gerado equivalente:  
+
+\textbf{Código Elixir de Origem (Antes):}
+\begin{lstlisting}[style=elixir, caption={Código Elixir de origem}, label={lst:elixir-origem}]
+defmodule Matematica do
+  def mdc(a, 0), do: a
+  def mdc(a, b) when is_integer(a) and is_integer(b) do
+    mdc(b, rem(a, b))
+  end
+end
+\end{lstlisting}
+
+\textbf{Código Ruby Gerado (Depois):}
+\begin{lstlisting}[style=ruby, caption={Código Ruby gerado}, label={lst:ruby-gerado}]
+module Matematica
+  def self.mdc(a, b)
+    if b == 0
+      a
+    elsif a.is_a?(Integer) && b.is_a?(Integer)
+      mdc(b, a % b)
+    end
+  end
+end
+\end{lstlisting}
 
 \section{Enum / Stream}
 Cláusulas específicas por função em \texttt{chamada\_modulo("Enum", funcao, args, n)}. Funções não mapeadas explicitamente caem na cláusula genérica \texttt{enum.funcao(*args)}.
 
 \section{Map / MapSet}
-Ver Seção 4.10. \texttt{Map.get/3} com \textit{default} usa \texttt{fetch} Ruby.
+Ver Seção 4.10. \texttt{Map.get/3} com default usa \texttt{fetch} Ruby.
 
 \section{Float / Integer / String}
 \texttt{String.length} $\rightarrow$ \texttt{.length}; \texttt{String.slice} $\rightarrow$ \texttt{[i, len]} ou \texttt{[range]}; \texttt{String.join} $\rightarrow$ \texttt{.join}; \texttt{String.duplicate} $\rightarrow$ \texttt{*}.
@@ -538,23 +608,23 @@ Ver Seção 4.10. \texttt{Map.get/3} com \textit{default} usa \texttt{fetch} Rub
 % ==================================================
 
 \section{Inferência de Variáveis e Escopo}
-\texttt{Semantico.inferir/2} percorre a AST em \textit{single-pass}, mantendo \texttt{MapSet} de variáveis ligadas. \textit{Patterns} (\texttt{case}, \texttt{fn}, \texttt{with}, atribuição, parâmetros) expandem o escopo local. Variáveis referenciadas antes de \textit{bind} geram erro em tempo de análise.
+A análise semântica é executada em uma única passagem (single-pass) através da função Semantico.inferir/2, que percorre recursivamente a AST mantendo o estado do escopo através de um conjunto de variáveis ligadas (MapSet). As construções de ligação (como parâmetros de função, atribuições de pattern matching e cláusulas de blocos case e with) expandem o escopo ativo, garantindo que qualquer tentativa de referência a identificadores não declarados seja identificada previamente.
 
 \section{Detecção de Variáveis Não Utilizadas}
-Ao final de cada bloco, variáveis no \texttt{env} que não aparecem em posições de leitura são reportadas como \textit{warning} (não bloqueia transpilação).
+Ao término do processamento de cada bloco de código, a etapa semântica inspeciona o conjunto de variáveis declaradas em contraste com as variáveis efetivamente acessadas. Identificadores que foram declarados mas não utilizados (e que não iniciem com o caractere sublinhado \texttt{\_}) emitem alertas de compilação sem interromper a transpilação.
 
 \section{Validação de Alvos de Atribuição}
-\texttt{validar\_alvo/1} aceita: \texttt{\{:var, nome\}} (simples), \texttt{\{:tuple, itens\}}, \texttt{\{:list, itens\}}, \texttt{\{:list\_com\_cauda, itens, cauda\}} (\textit{destructuring}). Rejeita literais, \textit{calls}, expressões arbitrárias com mensagem ``por enquanto so da pra atribuir a uma variavel simples''.
+A função de verificação validar\_alvo/1 assegura a integridade das operações de atribuição. São considerados alvos válidos: variáveis simples (\texttt{\{:var, nome\}}), tuplas, listas e mapas em posições de desestruturamento. Tentativas de atribuição a literais, chamadas de função ou expressões arbitrárias são rejeitadas com erros semânticos apropriados.
 
 \section{Agrupamento de Cláusulas de Função}
-\texttt{agrupar\_defs/1} agrupa por nome (string). Para cada grupo: \texttt{privado?/1} = \texttt{Enum.all?(clausulas, \&match?(\{:defp,...\}, \&1))}. Gera uma única \texttt{def self.nome} (pública) ou \texttt{def self.nome} + \texttt{private :nome} (privada). Cláusulas ordenadas por aridade decrescente. \textit{Guards} (\texttt{when}) viram \texttt{if} interno no corpo da cláusula.
+Através de agrupar\_defs/1, cláusulas de função com o mesmo nome são consolidadas em uma única estrutura de método em Ruby. A visibilidade final do método gerado é definida pela função privado?/1: a função permanece pública se ao menos uma de suas cláusulas for declarada com def, tornando-se privada apenas quando todas as cláusulas forem estritamente definidas com defp.
 
 % ==================================================
 \chapter{Testes e Validação}
 % ==================================================
 
 \section{Suite de Testes Automatizados}
-73 testes em \texttt{test/transpilador/codegen\_test.exs} cobrindo: \textit{codegen} de expressões, \textit{statements}, \textit{patterns}, \textit{captures}, módulos, mapeamentos Enum/Map/Kernel, erros léxicos/sintáticos. \texttt{mix test} $\rightarrow$ 72 \textit{passing}, 1 \textit{failing} (teste esperava \texttt{for} não suportado; agora implementado).
+73 testes em \texttt{test/transpilador/codegen\_test.exs} cobrindo: codegen de expressões, statements, patterns, captures, módulos, mapeamentos Enum/Map/Kernel, erros léxicos/sintáticos. \texttt{mix test} $\rightarrow$ 72 passing, 1 failing (teste esperava for não suportado; agora implementado).
 
 \section{Exemplos de Validação (13 programas)}
 Os arquivos em \texttt{exemplos-origem/} serviram como validação final e regressão. Todos transpilaram e executaram com sucesso:
@@ -584,7 +654,7 @@ Os arquivos em \texttt{exemplos-origem/} serviram como validação final e regre
 	\end{tabular}
 \end{table}
 
-Exemplos 01–05 exigem \texttt{stdin} interativo (\texttt{gets}); 06–13 rodam \textit{headless}.
+Exemplos 01–05 exigem \texttt{stdin} interativo (gets); 06–13 rodam headless.
 
 \section{Cobertura de Construtos Obrigatórios}
 \begin{table}[htbp]
@@ -611,34 +681,40 @@ Exemplos 01–05 exigem \texttt{stdin} interativo (\texttt{gets}); 06–13 rodam
 % ==================================================
 
 \section{Recursos Não Implementados}
-\texttt{throw}/\texttt{catch} (controle de fluxo não-excepcional), \texttt{receive}/\texttt{after} (\textit{message passing}), macros (\texttt{defmacro}, \texttt{quote}/\texttt{unquote}), protocolos e \textit{behaviours}, \textit{sigils} customizados, \textit{comprehensions} com múltiplos geradores e filtros complexos (suporte básico apenas), \texttt{super} em módulos, \textit{structs} \texttt{\%Struct\{\}}, separador \texttt{\_} em números (\texttt{1\_000\_000}).
+throw/catch (controle de fluxo não-excepcional), receive/after (message passing), macros (defmacro, quote/unquote), protocolos e behaviours, sigils customizados, comprehensions com múltiplos geradores e filtros complexos (suporte básico apenas), super em módulos, structs \texttt{\%Struct\{\}}, separador \texttt{\_} em números (\texttt{1\_000\_000}).
 
 \section{Issues Conhecidos}
-\textit{Warning} de cláusulas \texttt{codigo/2} fora de ordem (estético). Precedência de \texttt{..} (range) exige parênteses extras. \texttt{Task.async\_stream} executa sequencialmente. \texttt{:ets} usa Hash global — não persistente, não distribuído. \texttt{Float.parse}/\texttt{Integer.parse} \textit{wrapper} retorna tupla \texttt{[val, ""]} — difere semântica Elixir (\texttt{\{:ok, val\}} / \texttt{:error}).
+Warning de cláusulas codigo/2 fora de ordem (estético). Precedência de .. (range) exige parênteses extras. Task.async\_stream executa sequencialmente. :ets usa Hash global — não persistente, não distribuído. Float.parse/Integer.parse wrapper retorna tupla [val, ""] — difere semântica Elixir (\{:ok, val\} / :error).
 
 \section{Sugestões de Evolução}
 
-\textbf{Modelo de atores nativo em Ruby (Reactors):} o Ruby já possui uma abstração de atores leves chamada \textbf{Reactor} (padrão \textit{Reactor pattern}), implementada nativamente via \texttt{Fiber} + \texttt{Thread::Queue} e amplamente usada em bibliotecas como \texttt{Async}, \texttt{Celluloid}, \texttt{Sidekiq} e \texttt{Concurrent Ruby}. Um \textit{Reactor} é um loop de eventos \textit{single-threaded} que gerencia múltiplas \textit{fibers} (corrotinas cooperativas), cada uma agindo como um ``ator'' isolado: tem sua própria caixa de correio (\textit{mailbox}), processa mensagens sequencialmente e pode fazer \textit{yield} cooperativo em operações de I/O sem bloquear a thread.
+\textbf{Modelo de atores nativo em Ruby (Reactors):} o Ruby já possui uma abstração de atores leves chamada \textbf{Reactor} (padrão Reactor pattern), implementada nativamente via \texttt{Fiber} + \texttt{Thread::Queue} e amplamente usada em bibliotecas como \texttt{Async}, \texttt{Celluloid}, \texttt{Sidekiq} e \texttt{Concurrent Ruby}. Um Reactor é um loop de eventos single-threaded que gerencia múltiplas fibers (corrotinas cooperativas), cada uma agindo como um ``ator'' isolado: tem sua própria caixa de correio (mailbox), processa mensagens sequencialmente e pode fazer yield cooperativo em operações de I/O sem bloquear a thread.
 
-\textbf{Como aplicar no transpilador:} ao invés de mapear \texttt{Task.async\_stream} para \texttt{.map} sequencial, o \textit{codegen} poderia gerar código que instancia um \texttt{Async::Reactor}, cria \textit{tasks} (fibers) para cada item do \textit{stream}, e usa \texttt{Async::Queue}/\texttt{Channel} para passagem de mensagens --- preservando a semântica de concorrência do Elixir (isolamento, passagem de mensagens, \textit{backpressure}). \texttt{spawn} viraria \texttt{Async \{ ... \}}, \texttt{send(pid, msg)} viraria \texttt{queue << msg}, \texttt{receive do ... end} viraria \texttt{queue.pop} dentro de um loop de \textit{fiber}. Isso permitiria transpilar código Elixir concorrente (\textit{pipelines}, \textit{pools}, supervisão) com \textbf{fidelidade comportamental real}, não apenas sintática.
+\textbf{Como aplicar no transpilador:} ao invés de mapear Task.async\_stream para .map sequencial, o codegen poderia gerar código que instancia um Async::Reactor, cria tasks (fibers) para cada item do stream, e usa Async::Queue/Channel para passagem de mensagens — preservando a semântica de concorrência do Elixir (isolamento, passagem de mensagens, backpressure). spawn viraria Async \{ ... \}, send(pid, msg) viraria queue << msg, receive do ... end viraria queue.pop dentro de um loop de fiber. Isso permitiria transpilar código Elixir concorrente (pipelines, pools, supervisão) com fidelidade comportamental real, não apenas sintática.
 
 % ==================================================
 \chapter{Conclusão}
 % ==================================================
 
 \section{Resumo das Conquistas}
-Transpilador funcional Elixir $\rightarrow$ Ruby cobrindo 100\% dos construtores obrigatórios da especificação acadêmica. 13 programas de validação transpilados e executados com sucesso. 73 testes automatizados (72 \textit{passing}) garantindo regressão. Arquitetura modular (lexer, parser, semântico, codegen) seguindo princípios de compiladores clássicos. Mapeamento idiomático aproveitando recursos nativos do Ruby 3 (\textit{pattern matching} \texttt{in}, \textit{pin} \texttt{\^{}}, \texttt{Integer\#div}, \texttt{Range\#map}, \texttt{Set}, \texttt{GC}).
+Transpilador funcional Elixir $\rightarrow$ Ruby cobrindo 100\% dos construtores obrigatórios da especificação acadêmica. 13 programas de validação transpilados e executados com sucesso. 73 testes automatizados garantindo regressão. Arquitetura modular (lexer, parser, semântico, codegen) seguindo princípios de compiladores clássicos. Mapeamento idiomático aproveitando recursos nativos do Ruby 3 (pattern matching in, pin ^, Integer\#div, Range\#map, Set, GC).
 
 \section{Lições Aprendidas}
-A proximidade sintática (Ruby-like) esconde diferenças semânticas profundas (imutabilidade, actors vs threads, \textit{pattern matching} nativo vs \texttt{case in}). \textit{Pattern matching} é o construtor mais desafiador: requer \textit{codegen} de \texttt{case in} + semântico de \textit{binding} + \textit{parser} de \textit{patterns} aninhados (cons, tuplas, maps, pin). Capturas \texttt{\&} exigem análise de \textit{placeholders} fora de ordem (\texttt{\&mdc(\&2,\&1)}) e mapeamento de kernel \textit{builtins} para lambdas Ruby. Agrupamento de funções por nome (não por \texttt{\{tipo,nome\}}) resolve o problema real de \texttt{def}/\texttt{defp} misturados com aridades diferentes.
+A proximidade sintática (Ruby-like) esconde diferenças semânticas profundas (imutabilidade, actors vs threads, pattern matching nativo vs case in). Pattern matching é o construtor mais desafiador: requer codegen de case in + semântico de binding + parser de patterns aninhados (cons, tuplas, maps, pin). Capturas \& exigem análise de placeholders fora de ordem (\&mdc(\&2,\&1)) e mapeamento de kernel builtins para lambdas Ruby. Agrupamento de funções por nome (não por \{tipo,nome\}) resolve o problema real de def/defp misturados com aridades diferentes.
 
 \section{Considerações Finais}
-Este trabalho demonstra que, embora Elixir e Ruby compartilhem \textit{DNA} sintático (não por acaso — José Valim trouxe a ``alma Ruby'' para a BEAM), a transpilação fiel exige decisões de \textit{design} em cada fronteira semântica: imutabilidade $\rightarrow$ reatribuição de variáveis; actors $\rightarrow$ threads/sequencial; \textit{pattern matching} nativo $\rightarrow$ \texttt{case in}; exceções como valores $\rightarrow$ \texttt{raise}/\texttt{rescue}. O resultado é uma ferramenta que ensina compiladores (fases bem delimitadas, testes, exemplos) e ilustra a relação histórica entre as duas linguagens — do Ruby nasceu o Elixir; deste transpilador, o Elixir volta a falar Ruby.
+Este trabalho demonstra que, embora Elixir e Ruby compartilhem DNA sintático (não por acaso — José Valim trouxe a "alma Ruby" para a BEAM), a transpilação fiel exige decisões de design em cada fronteira semântica: imutabilidade $\rightarrow$ reatribuição de variáveis; actors $\rightarrow$ threads/sequencial; pattern matching nativo $\rightarrow$ case in; exceções como valores $\rightarrow$ raise/rescue. O resultado é uma ferramenta que ensina compiladores (fases bem delimitadas, testes, exemplos) e ilustra a relação histórica entre as duas linguagens — do Ruby nasceu o Elixir; deste transpilador, o Elixir volta a falar Ruby.
 
 % ==================================================
-% REFERÊNCIAS (não há, mas mantém a estrutura)
+\chapter{Referências}
 % ==================================================
-%\bibliography{referencias}
+\begin{enumerate}
+	\item Elixir Programming Language. Disponível em: https://elixir-lang.org/
+	\item Ruby Programming Language. Disponível em: https://www.ruby-lang.org/
+	\item Erlang/OTP Documentation. Disponível em: https://www.erlang.org/doc/
+	\item Async Gem Documentation. Disponível em: https://github.com/socketry/async
+	\item Concurrent Ruby. Disponível em: https://github.com/ruby-concurrency/concurrent-ruby
+\end{enumerate}
 
 % ==================================================
 % APÊNDICES
@@ -689,45 +765,58 @@ pair          → key "=>" expr | atom ":" expr
 
 \apendice{Apêndice C — Como Executar / Comandos}
 
-\textbf{Pré-requisitos:} Elixir 1.14+ / Erlang/OTP 25+ e Ruby 3.0+ instalados e no \texttt{PATH}.
+\subsubsection{Pré-requisitos do Ambiente}
+Para compilar, testar e executar o transpilador e os scripts gerados, é necessário instalar as linguagens Elixir (v1.15 ou superior, exigindo Erlang/OTP 27.0+) e Ruby (v3.4 ou superior).
 
-\textbf{Instalação (oficial):}
+\subsubsection{Instalação das Ferramentas por Sistema Operacional}
+Abaixo estão descritos os comandos de instalação para macOS, GNU/Linux e Windows.
 
-\begin{itemize}
-    \item \textbf{Elixir + Erlang/OTP:}
-    \begin{itemize}
-        \item \textit{Windows:} Baixe o instalador em \url{https://elixir-lang.org/install.html\#windows} (inclui Erlang/OTP) ou use \texttt{choco install elixir} / \texttt{scoop install elixir}
-        \item \textit{macOS:} \texttt{brew install elixir} (instala Erlang automaticamente)
-        \item \textit{Linux (Ubuntu/Debian):} Via repositório Erlang Solutions:
-        \begin{lstlisting}[style=ebnf]
-wget https://packages.erlang-solutions.com/erlang-solutions_2.0_all.deb && sudo dpkg -i erlang-solutions_2.0_all.deb
-sudo apt-get update && sudo apt-get install esl-erlang elixir
-        \end{lstlisting}
-        \item \textit{Docker:} \texttt{docker run -it --rm elixir:1.15}
-    \end{itemize}
-    \item \textbf{Ruby 3.0+:}
-    \begin{itemize}
-        \item \textit{Windows:} RubyInstaller em \url{https://rubyinstaller.org/downloads/} (versão "with Devkit")
-        \item \textit{macOS:} \texttt{brew install ruby} (ou rbenv/rvm)
-        \item \textit{Linux:} \texttt{sudo apt-get install ruby-full} (Ubuntu/Debian) ou rbenv/rvm
-        \item \textit{Docker:} \texttt{docker run -it --rm ruby:3.2}
-    \end{itemize}
-    \item \textbf{Verificar:} \texttt{elixir --version} (Elixir 1.14+, OTP 25+) e \texttt{ruby --version} (Ruby 3.0+)
-\end{itemize}
+\begin{table}[htbp]
+	\centering
+	\caption{Instalação por sistema operacional}
+	\label{tab:instalacao-so}
+	\begin{tabular}{lll}
+		\toprule
+		\textbf{Sistema Operacional} & \textbf{Instalação do Elixir} & \textbf{Instalação do Ruby} \\
+		\midrule
+		macOS & brew install elixir & brew install ruby \\
+		Ubuntu / Debian & sudo apt install elixir erlang & sudo apt install ruby-full \\
+		Fedora & sudo dnf install elixir erlang & sudo dnf install ruby \\
+		Windows (Scoop / Choco) & scoop install erlang elixir & choco install ruby / RubyInstaller \\
+		\bottomrule
+	\end{tabular}
+\end{table}
 
-\textbf{Compilar e testar:}
+\subsubsection{Instalação via Script de Instalação (Windows PowerShell)}
+Em ambientes Windows sem gerenciadores de pacotes, pode-se executar os scripts oficiais de instalação para definir o ambiente:
+\begin{lstlisting}[style=ebnf, caption={Script de instalação Windows PowerShell}, label={lst:windows-install}]
+curl.exe -fsSO https://elixir-lang.org/install.bat
+.\install.bat elixir@1.20.5 otp@29.1
+$installs_dir = "$env:USERPROFILE\.elixir-install\installs"
+$env:PATH = "$installs_dir\otp\29.1\bin;$env:PATH"
+$env:PATH = "$installs_dir\elixir\1.20.5-otp-29\bin;$env:PATH"
+\end{lstlisting}
+
+\subsubsection{Verificação das Versões}
+Após a instalação, confirme a disponibilidade das ferramentas no terminal:
+\begin{lstlisting}[style=ebnf]
+elixir -v     # Esperado: Elixir 1.15+ (Erlang/OTP 27+)
+ruby -v       # Esperado: ruby 3.4.x+
+\end{lstlisting}
+
+\subsubsection{Compilação, Testes e Execução do Projeto}
+Para compilar o código do transpilador, executar os testes de regressão e transpilar/executar os exemplos em Ruby, utilize a sequência de comandos abaixo:
 \begin{lstlisting}[style=ebnf, caption={Comandos para compilação, testes e transpilação}, label={lst:comandos-execucao}]
-# Compilar
+# 1. Compilar o projeto Elixir
 mix compile
 
-# Testes (72/73 passam; 1 falha esperada: teste que aguardava 'for' não suportado)
+# 2. Executar a suíte de testes automatizados (73 testes unitários)
 mix test
 
-# Transpilar um arquivo
+# 3. Transpilar um arquivo Elixir de origem para Ruby
 mix transpilar exemplos-origem/07_mdc.exs
-# Gera exemplos-origem/07_mdc.rb
 
-# Executar Ruby gerado
+# 4. Executar o script Ruby gerado
 ruby exemplos-origem/07_mdc.rb
 \end{lstlisting}
 
