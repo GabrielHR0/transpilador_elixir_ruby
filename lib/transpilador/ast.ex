@@ -132,6 +132,9 @@ defmodule Transpilador.Ast do
   defp comando([%Token{type: :identifier, lexeme: "cond"} | resto]),
     do: expressao_cond(resto)
 
+  defp comando([%Token{type: :identifier, lexeme: "while"} | resto]),
+    do: expressao_while(resto)
+
   defp comando([%Token{type: :identifier, lexeme: "alias"} | resto]),
     do: definicao_alias(resto)
 
@@ -297,6 +300,14 @@ defmodule Transpilador.Ast do
     {condicao, resto2} = expressao(resto, 0)
     {corpo, senao, resto3} = corpo_condicional(resto2)
     {{:if, {:unary, :not, condicao}, corpo, senao}, resto3}
+  end
+
+  # while cond do ... end
+  defp expressao_while(resto) do
+    {condicao, resto2} = expressao(resto, 0)
+    [%Token{type: :do} | resto3] = resto2
+    {corpo, [%Token{type: :end} | resto4], :end} = bloco(resto3, [], [:end])
+    {{:while, condicao, corpo}, resto4}
   end
 
   defp corpo_condicional([%Token{type: :do} | resto]) do
@@ -534,6 +545,9 @@ defmodule Transpilador.Ast do
 
   defp primario([%Token{type: :identifier, lexeme: "cond"} | resto]),
     do: expressao_cond(resto)
+
+  defp primario([%Token{type: :identifier, lexeme: "while"} | resto]),
+    do: expressao_while(resto)
 
   defp primario([%Token{type: :fn} | resto]), do: expressao_fn(resto)
 

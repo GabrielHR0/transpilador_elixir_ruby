@@ -73,6 +73,11 @@ defmodule Transpilador.Codegen do
     base <> "\n#{ind}end"
   end
 
+  defp gerar({:while, condicao, corpo}, nivel) do
+    ind = ind(nivel)
+    "#{ind}while #{codigo(condicao, nivel)}\n" <> corpo_bloco(corpo, nivel + 1) <> "\n#{ind}end"
+  end
+
   defp gerar({:case, expr, clausulas}, nivel) do
     clausulas =
       Enum.map(clausulas, fn {:clause, padrao, guarda, corpo} ->

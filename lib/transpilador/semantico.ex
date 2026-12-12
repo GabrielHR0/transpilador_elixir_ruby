@@ -47,6 +47,13 @@ defmodule Transpilador.Semantico do
     env
   end
 
+  # while: condicao no ambiente atual; corpo em sequencia; nada vaza.
+  defp inferir({:while, condicao, corpo}, env) do
+    env = inferir(condicao, env)
+    inferir_bloco(corpo, env)
+    env
+  end
+
   # case: cada clausula liga as variaveis do padrao + guarda no corpo.
   defp inferir({:case, expr, clausulas}, env) do
     env = inferir(expr, env)

@@ -72,6 +72,11 @@ defmodule Transpilador.CodegenTest do
              "m.merge({a: 1, b: 2})\n"
   end
 
+  test "gera while loop" do
+    assert ruby("i = 0\nwhile i < 3 do\n  i = i + 1\nend") ==
+             "i = 0\nwhile i < 3\n  i = i + 1\nend\n"
+  end
+
   test "gera modulo com nome pontuado" do
     assert ruby("defmodule Foo.Bar do\n  def x, do: 1\nend") ==
              "module Foo\n  module Bar\n    def self.x()\n      1\n    end\n  end\nend\n"
