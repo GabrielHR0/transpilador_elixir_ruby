@@ -55,6 +55,7 @@ defmodule Transpilador.Ast do
 
   def expressao(tokens, min) do
     {esquerda, resto} = primario(tokens)
+    {esquerda, resto} = posfixo(esquerda, resto)
     continue(esquerda, resto, min)
   end
 
@@ -134,6 +135,15 @@ defmodule Transpilador.Ast do
 
   defp comando([%Token{type: :identifier, lexeme: "while"} | resto]),
     do: expressao_while(resto)
+
+  defp comando([%Token{type: :identifier, lexeme: "for"} | resto]),
+    do: expressao_for(resto)
+
+  defp comando([%Token{type: :identifier, lexeme: "try"} | resto]),
+    do: expressao_try(resto)
+
+  defp comando([%Token{type: :identifier, lexeme: "with"} | resto]),
+    do: expressao_with(resto)
 
   defp comando([%Token{type: :identifier, lexeme: "alias"} | resto]),
     do: definicao_alias(resto)
@@ -310,6 +320,138 @@ defmodule Transpilador.Ast do
     {{:while, condicao, corpo}, resto4}
   end
 
+  # for geradores/filtros, do: expr  (ou do ... end)
+  defp expressao_for(tokens) do
+    {itens, corpo, resto} = itens_for(tokens, [])
+    geradores = for {:gen, padrao, enum} <- itens, do: {:gen, padrao, enum}
+    filtros = for {:filtro, expr} <- itens, do: expr
+    {{:for, geradores, filtros, corpo}, resto}
+  end
+
+  defp itens_for([%Token{type: :do}, %Token{type: :colon} | resto], acc) do
+    {corpo, resto2} = expressao(resto, 0)
+    {Enum.reverse(acc), corpo, resto2}
+  end
+
+  defp itens_for([%Token{type: :do} | resto], acc) do
+    {corpo, [%Token{type: :end} | resto2], :end} = bloco(resto, [], [:end])
+    {Enum.reverse(acc), {:block, corpo}, resto2}
+  end
+
+  defp itens_for(tokens, acc) do
+    {item, resto} = item_for(tokens)
+
+    case resto do
+      [%Token{type: :comma} | resto2] -> itens_for(resto2, [item | acc])
+      _ -> raise "esperava ',' ou 'do' na compreensao for"
+    end
+  end
+
+  defp item_for(tokens) do
+    {esq, resto} = expressao(tokens, 0)
+
+    case resto do
+      [%Token{type: :left_arrow} | resto2] ->
+        {enum, resto3} = expressao(resto2, 0)
+        {{:gen, esq, enum}, resto3}
+
+      _ ->
+        {{:filtro, esq}, resto}
+    end
+  end
+
+  # try do ... rescue ... after ... end
+  defp expressao_try([%Token{type: :do} | tokens]) do
+    {corpo, resto, tag} = bloco(tokens, [], [:rescue, :after, :else, :end])
+    {resgates, depois, resto2} = secoes_try(tag, resto, [], nil)
+    {{:try, corpo, resgates, depois}, resto2}
+  end
+
+  defp secoes_try(:end, [%Token{type: :end} | resto], resgates, depois) do
+    {Enum.reverse(resgates), depois, resto}
+  end
+
+  defp secoes_try(:rescue, [%Token{type: :rescue} | resto], resgates, depois) do
+    {clausulas, resto2, tag} = clausulas_rescue(resto, [])
+    secoes_try(tag, resto2, Enum.reverse(clausulas) ++ resgates, depois)
+  end
+
+  defp secoes_try(:after, [%Token{type: :after} | resto], resgates, _depois) do
+    {bloco_after, [%Token{type: :end} | resto2], :end} = bloco(resto, [], [:end])
+    {Enum.reverse(resgates), bloco_after, resto2}
+  end
+
+  defp secoes_try(:else, [%Token{type: :else} | resto], resgates, _depois) do
+    {_bloco_else, [%Token{type: :end} | resto2], :end} = bloco(resto, [], [:end])
+    {Enum.reverse(resgates), nil, resto2}
+  end
+
+  defp clausulas_rescue([%Token{type: tipo} | _] = tokens, acc) when tipo in [:end, :after, :else],
+    do: {Enum.reverse(acc), tokens, tipo}
+
+  defp clausulas_rescue(tokens, acc) do
+    {padrao, resto} = expressao(tokens, 0)
+    [%Token{type: :stab} | resto2] = resto
+    {corpo, resto3} = corpo_rescue(resto2, [])
+    clausulas_rescue(resto3, [{:rescue_clause, padrao, corpo} | acc])
+  end
+
+  defp corpo_rescue([%Token{type: tipo} | _] = tokens, acc)
+       when tipo in [:end, :eof, :after, :else],
+       do: {Enum.reverse(acc), tokens}
+
+  defp corpo_rescue(tokens, acc) do
+    if acc != [] and inicia_clausula?(tokens) do
+      {Enum.reverse(acc), tokens}
+    else
+      {stmt, resto} = comando(tokens)
+      corpo_rescue(resto, [stmt | acc])
+    end
+  end
+
+  # with clausulas, do: corpo (com else opcional)
+  defp expressao_with(tokens) do
+    {clausulas, resto} = clausulas_with(tokens, [])
+    [%Token{type: :do} | resto2] = resto
+    {corpo, resto3, tag} = bloco(resto2, [], [:else, :end])
+
+    {senao, resto4} =
+      case tag do
+        :else ->
+          [%Token{type: :else} | r] = resto3
+          {senao, [%Token{type: :end} | r2], :end} = bloco(r, [], [:end])
+          {senao, r2}
+
+        :end ->
+          [%Token{type: :end} | r] = resto3
+          {nil, r}
+      end
+
+    {{:with, clausulas, corpo, senao}, resto4}
+  end
+
+  defp clausulas_with([%Token{type: :do} | _] = tokens, acc), do: {Enum.reverse(acc), tokens}
+
+  defp clausulas_with(tokens, acc) do
+    {esq, resto} = expressao(tokens, 0)
+
+    {item, resto2} =
+      case resto do
+        [%Token{type: :left_arrow} | r] ->
+          {expr, r2} = expressao(r, 0)
+          {{:gen, esq, expr}, r2}
+
+        _ ->
+          {{:filtro, esq}, resto}
+      end
+
+    case resto2 do
+      [%Token{type: :comma} | r] -> clausulas_with(r, [item | acc])
+      [%Token{type: :do} | _] = t -> {Enum.reverse([item | acc]), t}
+      _ -> raise "esperava ',' ou 'do' no with"
+    end
+  end
+
   defp corpo_condicional([%Token{type: :do} | resto]) do
     case bloco(resto, [], [:else, :end]) do
       {corpo, [%Token{type: :end} | resto2], :end} ->
@@ -385,10 +527,22 @@ defmodule Transpilador.Ast do
 
   defp clausulas_fn(tokens, acc) do
     {params, resto} = params_fn(tokens, [])
+    {params, prelude} = expandir_params_fn(params)
     {guarda, resto2} = guarda_clausula(resto)
     [%Token{type: :stab} | resto3] = resto2
     {corpo, resto4} = corpo_clausula(resto3)
-    clausulas_fn(resto4, [{:fn_clause, params, guarda, corpo} | acc])
+    clausulas_fn(resto4, [{:fn_clause, params, guarda, prelude ++ corpo} | acc])
+  end
+
+  # "fn padrao = variavel ->" liga o padrao e a variavel ao mesmo argumento.
+  defp expandir_params_fn(params) do
+    Enum.map_reduce(params, [], fn
+      {:binary, :equal, pat, {:var, _nome} = alvo}, acc ->
+        {{:var, elem(alvo, 1)}, acc ++ [{:binary, :equal, pat, alvo}]}
+
+      param, acc ->
+        {param, acc}
+    end)
   end
 
   # Guarda opcional de clausula: when condicao
@@ -503,8 +657,7 @@ defmodule Transpilador.Ast do
   # ---- colecoes: listas [..], tuplas {..} e mapas %{..} ----
 
   defp primario([%Token{type: :left_bracket} | resto]) do
-    {itens, resto2} = elementos(resto, [], :right_bracket)
-    {{:list, itens}, resto2}
+    lista(resto)
   end
 
   defp primario([%Token{type: :left_brace} | resto]) do
@@ -549,7 +702,50 @@ defmodule Transpilador.Ast do
   defp primario([%Token{type: :identifier, lexeme: "while"} | resto]),
     do: expressao_while(resto)
 
+  defp primario([%Token{type: :identifier, lexeme: "for"} | resto]),
+    do: expressao_for(resto)
+
+  defp primario([%Token{type: :identifier, lexeme: "try"} | resto]),
+    do: expressao_try(resto)
+
+  defp primario([%Token{type: :identifier, lexeme: "with"} | resto]),
+    do: expressao_with(resto)
+
+  # Pin: ^variavel (reaproveita o valor ja ligado no padrao).
+  defp primario([%Token{type: :pin} | resto]) do
+    {expr, resto2} = primario(resto)
+    {{:pin, expr}, resto2}
+  end
+
   defp primario([%Token{type: :fn} | resto]), do: expressao_fn(resto)
+
+  # Captura &1, &2 (placeholders de funcao anonima curta).
+  defp primario([%Token{type: :amp}, %Token{type: :integer, literal: n} | resto]),
+    do: {{:placeholder, n}, resto}
+
+  # Captura &(...) com placeholders no corpo.
+  defp primario([%Token{type: :amp}, %Token{type: :left_paren} | resto]) do
+    {expr, [%Token{type: :right_paren} | resto2]} = expressao(resto, 0)
+    {{:capture, expr}, resto2}
+  end
+
+  # Captura de referencia: &funcao/arity ou &Modulo.funcao/arity,
+  # ou captura de chamada com placeholders: &funcao(&1, ...).
+  defp primario([%Token{type: :amp}, %Token{type: :identifier, lexeme: nome} | resto]) do
+    {alvo, resto2} = caminho_captura({:var, nome}, resto)
+
+    case resto2 do
+      [%Token{type: :slash}, %Token{type: :integer, literal: aridade} | resto3] ->
+        {{:capture_ref, alvo, aridade}, resto3}
+
+      [%Token{type: :left_paren} | resto3] ->
+        {args, resto4} = argumentos(resto3, [])
+        {{:capture, {:call, alvo, args}}, resto4}
+
+      _ ->
+        raise "captura '&' esperava /aridade ou (argumentos)"
+    end
+  end
 
   # ---- chamadas com parenteses: nome(arg, arg, ...) ----
 
@@ -656,6 +852,40 @@ defmodule Transpilador.Ast do
 
   defp argumento(tokens), do: expressao(tokens, 0)
 
+  # Le uma lista [..], suportando cons [cabeca | cauda].
+  defp lista([%Token{type: :right_bracket} | resto]), do: {{:list, []}, resto}
+
+  defp lista(tokens) do
+    {item, resto} = item_lista(tokens)
+    lista_elementos([item], resto)
+  end
+
+  defp item_lista([
+         %Token{type: :identifier, lexeme: nome},
+         %Token{type: :colon} | resto
+       ]) do
+    {valor, resto2} = expressao(resto, 0)
+    {{:pair, {:literal, String.to_atom(nome)}, valor}, resto2}
+  end
+
+  defp item_lista(tokens), do: expressao(tokens, 0)
+
+  defp lista_elementos(itens, [%Token{type: :bar} | resto]) do
+    {cauda, [%Token{type: :right_bracket} | resto2]} = expressao(resto, 0)
+    {{:list_com_cauda, Enum.reverse(itens), cauda}, resto2}
+  end
+
+  defp lista_elementos(itens, [%Token{type: :comma} | resto]) do
+    {item, resto2} = item_lista(resto)
+    lista_elementos([item | itens], resto2)
+  end
+
+  defp lista_elementos(itens, [%Token{type: :right_bracket} | resto]) do
+    {{:list, Enum.reverse(itens)}, resto}
+  end
+
+  defp lista_elementos(_itens, _resto), do: raise("esperava ',' ou o fim da lista")
+
   # Le itens de uma lista/tupla separados por virgula, ate o token de fechamento.
   defp elementos([%Token{type: tipo} | resto], acc, tipo), do: {Enum.reverse(acc), resto}
 
@@ -729,6 +959,12 @@ defmodule Transpilador.Ast do
   end
 
   # Pos-fixo de ponto: a.b, a.b(), a.b 1, a.b.c
+  # Chamada de funcao anonima guardada em variavel: fun.(args)
+  defp posfixo(expr, [%Token{type: :dot}, %Token{type: :left_paren} | resto]) do
+    {args, resto2} = argumentos(resto, [])
+    posfixo({:apply, expr, args}, resto2)
+  end
+
   defp posfixo(expr, [%Token{type: :dot} | depois]) do
     {nome, linha, resto} = campo(depois)
     alvo = {:dot, expr, nome}
@@ -755,6 +991,12 @@ defmodule Transpilador.Ast do
     do: {{:var, nome}, linha, resto}
 
   defp campo(_), do: raise("esperava um nome depois do '.'")
+
+  defp caminho_captura(acc, [%Token{type: :dot}, %Token{type: :identifier, lexeme: campo} | resto]) do
+    caminho_captura({:dot, acc, {:var, campo}}, resto)
+  end
+
+  defp caminho_captura(acc, resto), do: {acc, resto}
 
   # Chave de mapa no formato "nome:" vira atomo: {:var, "a"} -> {:literal, :a}.
   defp chave_como_atomo({:var, nome}), do: {:literal, String.to_atom(nome)}

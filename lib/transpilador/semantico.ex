@@ -54,6 +54,26 @@ defmodule Transpilador.Semantico do
     env
   end
 
+  # for: geradores ligam padroes; filtros e corpo sao analisados no escopo interno.
+  defp inferir({:for, geradores, filtros, corpo}, env) do
+    env_for =
+      Enum.reduce(geradores, env, fn {:gen, padrao, enum}, acc ->
+        acc = inferir(enum, acc)
+        inferir_padrao(padrao, acc)
+      end)
+
+    Enum.each(filtros, &inferir(&1, env_for))
+
+    case corpo do
+      {:block, bloco} -> inferir_bloco(bloco, env_for)
+      outro -> inferir(outro, env_for)
+    end
+
+    env
+  end
+
+  defp inferir({:pin, expr}, env), do: inferir(expr, env)
+
   # case: cada clausula liga as variaveis do padrao + guarda no corpo.
   defp inferir({:case, expr, clausulas}, env) do
     env = inferir(expr, env)
@@ -122,11 +142,27 @@ defmodule Transpilador.Semantico do
   # Acesso com ponto: o campo nao e variavel; o receptor e.
   defp inferir({:dot, receptor, _campo}, env), do: inferir(receptor, env)
 
+  # Chamada de funcao anonima guardada em variavel: fun.(args).
+  defp inferir({:apply, fun, args}, env) do
+    env = inferir(fun, env)
+    Enum.reduce(args, env, &inferir/2)
+  end
+
+  # Captura curta &(...): placeholders nao sao variaveis reais.
+  defp inferir({:capture, expr}, env), do: inferir(expr, env)
+  defp inferir({:capture_ref, _alvo, _aridade}, env), do: env
+  defp inferir({:placeholder, _n}, env), do: env
+
   defp inferir({:string, partes}, env), do: inferir_partes(partes, env)
   defp inferir({:sigil, _nome, partes, _mods}, env), do: inferir_partes(partes, env)
 
   defp inferir({:list, itens}, env), do: Enum.reduce(itens, env, &inferir/2)
   defp inferir({:tuple, itens}, env), do: Enum.reduce(itens, env, &inferir/2)
+
+  defp inferir({:list_com_cauda, itens, cauda}, env) do
+    env = Enum.reduce(itens, env, &inferir/2)
+    inferir(cauda, env)
+  end
 
   defp inferir({:pair, chave, valor}, env) do
     env = inferir(chave, env)
@@ -146,6 +182,33 @@ defmodule Transpilador.Semantico do
     Enum.reduce(pares, env, fn {:pair, _chave, valor}, env ->
       inferir(valor, env)
     end)
+  end
+
+  defp inferir({:try, corpo, resgates, depois}, env) do
+    env = inferir_bloco(corpo, env)
+
+    Enum.each(resgates, fn {:rescue_clause, padrao, resgate_corpo} ->
+      env_resgate = inferir_padrao(padrao, env)
+      inferir_bloco(resgate_corpo, env_resgate)
+    end)
+
+    if depois, do: inferir_bloco(depois, env)
+    env
+  end
+
+  defp inferir({:with, clausulas, corpo, senao}, env) do
+    geradores = for {:gen, padrao, expr} <- clausulas, do: {:gen, padrao, expr}
+
+    env_with =
+      Enum.reduce(geradores, env, fn {:gen, padrao, expr}, acc ->
+        acc = inferir(expr, acc)
+        inferir_padrao(padrao, acc)
+      end)
+
+    inferir_bloco(corpo, env_with)
+    if senao, do: inferir_bloco(senao, env_with)
+
+    env
   end
 
   # ============================================================
@@ -182,6 +245,9 @@ defmodule Transpilador.Semantico do
   defp variaveis_padrao({:tuple, itens}), do: Enum.flat_map(itens, &variaveis_padrao/1)
   defp variaveis_padrao({:list, itens}), do: Enum.flat_map(itens, &variaveis_padrao/1)
 
+  defp variaveis_padrao({:list_com_cauda, itens, cauda}),
+    do: Enum.flat_map(itens, &variaveis_padrao/1) ++ variaveis_padrao(cauda)
+
   defp variaveis_padrao({:map, pares}) do
     Enum.flat_map(pares, fn {:pair, chave, valor} ->
       variaveis_padrao(chave) ++ variaveis_padrao(valor)
@@ -215,7 +281,32 @@ defmodule Transpilador.Semantico do
     end
   end
 
+  # Atribuicao por padrao: {a, b} = expr, [a, b] = expr, [a | resto] = expr.
+  defp vincular({tipo, _} = padrao, env) when tipo in [:tuple, :list] do
+    validar_alvo(padrao)
+    inferir_padrao(padrao, env)
+  end
+
+  defp vincular({:list_com_cauda, _itens, _cauda} = padrao, env) do
+    validar_alvo(padrao)
+    inferir_padrao(padrao, env)
+  end
+
   defp vincular(_outro, _env), do: erro("por enquanto so da pra atribuir a uma variavel simples")
+
+  # Garante que um alvo de atribuicao so contem variaveis/literais (sem chamadas).
+  defp validar_alvo({:var, _}), do: :ok
+  defp validar_alvo({:literal, _}), do: :ok
+  defp validar_alvo({:grouping, expr}), do: validar_alvo(expr)
+  defp validar_alvo({:tuple, itens}), do: Enum.each(itens, &validar_alvo/1)
+  defp validar_alvo({:list, itens}), do: Enum.each(itens, &validar_alvo/1)
+
+  defp validar_alvo({:list_com_cauda, itens, cauda}) do
+    Enum.each(itens, &validar_alvo/1)
+    validar_alvo(cauda)
+  end
+
+  defp validar_alvo(outro), do: erro("alvo de atribuicao invalido: #{inspect(outro)}")
 
   # Alias de modulo em Elixir comeca com maiuscula.
   defp alias?(nome), do: String.match?(nome, ~r/^[A-Z]/)
