@@ -619,6 +619,8 @@ Exemplos 01–05 exigem \texttt{stdin} interativo (\texttt{gets}); 06–13 rodam
 \section{Sugestões de Evolução}
 Backend alternativo (JavaScript para web, Python para \textit{data science}). Suporte a \texttt{@spec} $\rightarrow$ RBS/Sorbet \textit{signatures}. Integração LSP para erros \textit{inline}. \textit{Tail-call elimination} simulada via \texttt{loop \{ ... \}}. CI/CD com GitHub Actions rodando testes e validação dos 13 exemplos.
 
+\textbf{Modelo de atores em Ruby:} implementar \textit{runtime} de atores leves (inspirado na BEAM) usando \texttt{Fiber} + \texttt{Thread::Queue} ou bibliotecas como \texttt{Celluloid}/\texttt{Sidekiq}/\texttt{Concurrent Ruby}, permitindo que \texttt{spawn}, \texttt{send}, \texttt{receive} e \texttt{Task.async\_stream} tenham semântica de concorrência real (não sequencial). Isso aproximaria a execução Ruby do modelo de concorrência do Elixir (processos isolados, passagem de mensagens, supervisão), permitindo transpilar código Elixir concorrente com fidelidade comportamental.
+
 % ==================================================
 \chapter{Conclusão}
 % ==================================================

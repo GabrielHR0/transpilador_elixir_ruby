@@ -304,6 +304,8 @@ Warning de cláusulas `codigo/2` fora de ordem (estético). Precedência de `..`
 ### 8.3 Sugestões de Evolução
 Backend alternativo (JavaScript para web, Python para data science). Suporte a `@spec` → RBS/Sorbet signatures. Integração LSP para erros inline. Tail-call elimination simulada via `loop { ... }`. CI/CD com GitHub Actions rodando testes e validação dos 13 exemplos.
 
+**Modelo de atores em Ruby:** implementar runtime de atores leves (inspirado na BEAM) usando Fibers + `Thread::Queue` ou bibliotecas como `Celluloid`/`Sidekiq`/`Concurrent Ruby`, permitindo que `spawn`, `send`, `receive` e `Task.async_stream` tenham semântica de concorrência real (não sequencial). Isso aproximaria a execução Ruby do modelo de concorrência do Elixir (processos isolados, passagem de mensagens, supervisão), permitindo transpilar código Elixir concorrente com fidelidade comportamental.
+
 ---
 
 ## 9. Conclusão
