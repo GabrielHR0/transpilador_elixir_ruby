@@ -62,6 +62,21 @@ defmodule Transpilador.CodegenTest do
              "case x\n  in 1\n    :um\n  in _\n    :outro\n  else\n    raise ArgumentError, \"nenhuma clausula de case corresponde\"\nend\n"
   end
 
+  test "ignora atributos de modulo" do
+    assert ruby("defmodule X do\n  @moduledoc \"x\"\n  def f, do: 1\nend") ==
+             "module X\n  def self.f()\n    1\n  end\nend\n"
+  end
+
+  test "gera map update" do
+    assert ruby("%{m | a: 1, b: 2}") ==
+             "m.merge({a: 1, b: 2})\n"
+  end
+
+  test "gera modulo com nome pontuado" do
+    assert ruby("defmodule Foo.Bar do\n  def x, do: 1\nend") ==
+             "module Foo\n  module Bar\n    def self.x()\n      1\n    end\n  end\nend\n"
+  end
+
   test "gera modulo e funcao" do
     assert ruby("defmodule Calc do\n  def dobro(x), do: x * 2\nend") ==
              "module Calc\n  def self.dobro(x)\n    x * 2\n  end\nend\n"
@@ -73,6 +88,74 @@ defmodule Transpilador.CodegenTest do
   test "agrupa multiplas clausulas da mesma funcao" do
     assert ruby("defmodule Calc do\n  def tipo(1), do: :um\n  def tipo(_), do: :outro\nend") ==
              "module Calc\n  def self.tipo(_arg0)\n    case [_arg0]\n      in [1]\n        :um\n      in [_]\n        :outro\n      else\n        raise ArgumentError, \"nenhuma clausula de tipo/1 corresponde\"\n    end\n  end\nend\n"
+  end
+
+  test "despacha funcoes com a mesma nome e aridades diferentes" do
+    assert ruby("defmodule X do\n  def f(a), do: a\n  def f(a, b), do: a + b\nend") ==
+             "module X\n  def self.__transp_f_1(a)\n    a\n  end\n  def self.__transp_f_2(a, b)\n    a + b\n  end\n  def self.f(*args)\n    case args.length\n    when 1\n      __transp_f_1(args[0])\n    when 2\n      __transp_f_2(args[0], args[1])\n    else\n      raise ArgumentError, \"nenhuma aridade de f corresponde\"\n    end\n  end\n  private_class_method :__transp_f_1, :__transp_f_2\nend\n"
+  end
+
+  test "resolve aliases para o nome completo do modulo" do
+    assert ruby("alias Foo.Bar\nBar.f()") == "Foo::Bar.f()\n"
+    assert ruby("alias Foo.Bar, as: Baz\nBaz.f()") == "Foo::Bar.f()\n"
+  end
+
+  test "resolve alias dentro de modulo" do
+    assert ruby("defmodule X do\n  alias Foo.Bar\n  def f do\n    Bar.f()\n  end\nend") ==
+             "module X\n  def self.f()\n    Foo::Bar.f()\n  end\nend\n"
+  end
+
+  test "gera Enum.sort com comparador" do
+    assert ruby("Enum.sort([2, 1], fn a, b -> a < b end)") ==
+             "[2, 1].sort { |a, b|\n  __cmp = begin\n    a < b\n  end\n  __cmp ? -1 : 1\n}\n"
+  end
+
+  test "gera argumento com valor padrao" do
+    assert ruby("defmodule X do\n  def f(a \\\\ 1), do: a\nend") ==
+             "module X\n  def self.f(a = 1)\n    a\n  end\nend\n"
+  end
+
+  test "gera argumentos nomeados" do
+    assert ruby("foo(a: 1)") == "foo(a: 1)\n"
+    assert ruby("foo(1, a: 2)") == "foo(1, a: 2)\n"
+    assert Codegen.transpilar("foo(a: 1)") == {:ok, "foo(a: 1)\n"}
+  end
+
+  test "gera keyword list como hash" do
+    assert ruby("[a: 1, b: 2]") == "{a: 1, b: 2}\n"
+    assert_raise Codegen.Error, ~r/misturando/, fn -> ruby("[1, a: 2]") end
+  end
+
+  test "aceita ponto e virgula como separador" do
+    assert ruby("a = 1; b = 2") == "a = 1\nb = 2\n"
+  end
+
+  test "gera unless" do
+    assert ruby("unless false do\n  1\nelse\n  2\nend") ==
+             "if !(false)\n  1\nelse\n  2\nend\n"
+  end
+
+  test "gera if e unless inline" do
+    assert ruby("if true, do: 1, else: 2") ==
+             "if true\n  1\nelse\n  2\nend\n"
+
+    assert ruby("unless false, do: 1") == "if !(false)\n  1\nend\n"
+  end
+
+  test "renomeia metodos com nomes reservados do Ruby" do
+    assert ruby("defmodule X do\n  def class do\n    1\n  end\nend") ==
+             "module X\n  def self.class_()\n    1\n  end\nend\n"
+  end
+
+  test "token nao suportado gera erro com posicao" do
+    assert_raise RuntimeError, ~r/token inesperado.*linha 1, coluna/, fn ->
+      Ast.programa("for x <- [1], do: x")
+    end
+  end
+
+  test "rejeita import e use com mensagem clara" do
+    assert_raise RuntimeError, ~r/import/, fn -> Ast.programa("import Enum") end
+    assert_raise RuntimeError, ~r/use/, fn -> Ast.programa("use GenServer") end
   end
 
   test "transpilar valida e devolve o Ruby" do

@@ -50,7 +50,10 @@ defmodule Transpilador.Codegen do
     e -> {:error, Exception.message(e)}
   end
 
-  def gerar(ast), do: gerar(ast, 0) <> "\n"
+  def gerar(ast) do
+    ast = resolver_aliases(ast)
+    gerar(ast, 0) <> "\n"
+  end
 
   defp gerar({:program, corpo}, nivel), do: corpo_bloco(corpo, nivel)
   defp gerar({:block, corpo}, nivel), do: corpo_bloco(corpo, nivel)
@@ -134,7 +137,7 @@ defmodule Transpilador.Codegen do
     corpo
     |> agrupar_defs()
     |> Enum.map_join("\n", fn
-      {:defs, tipo, nome, clausulas} -> defs(tipo, nome, clausulas, nivel, escopo)
+      {:defs, tipo, nome, aridades} -> defs(tipo, nome, aridades, nivel, escopo)
       stmt -> gerar_stmt(stmt, nivel)
     end)
     |> garantir_corpo(nivel)
@@ -169,25 +172,48 @@ defmodule Transpilador.Codegen do
 
     Enum.flat_map(Enum.reverse(ordem), fn
       {:stmt, stmt} -> [stmt]
-      {:defs, {tipo, nome, _aridade} = chave} -> [{:defs, tipo, nome, Map.fetch!(mapa, chave)}]
+      {:defs, {tipo, nome} = chave} -> [{:defs, tipo, nome, Map.fetch!(mapa, chave)}]
     end)
   end
 
   defp acumular_def({ordem, mapa}, tipo, nome, params, guarda, corpo) do
-    chave = {tipo, nome, length(params)}
+    chave = {tipo, nome}
+    aridade = length(params)
     clausula = {params, guarda, corpo}
 
     case Map.fetch(mapa, chave) do
-      {:ok, clausulas} -> {ordem, Map.put(mapa, chave, clausulas ++ [clausula])}
-      :error -> {[{:defs, chave} | ordem], Map.put(mapa, chave, [clausula])}
+      {:ok, {aridades, por_aridade}} ->
+        aridades = if aridade in aridades, do: aridades, else: aridades ++ [aridade]
+        por_aridade = Map.update(por_aridade, aridade, [clausula], &(&1 ++ [clausula]))
+        {ordem, Map.put(mapa, chave, {aridades, por_aridade})}
+
+      :error ->
+        {[{:defs, chave} | ordem], Map.put(mapa, chave, {[aridade], %{aridade => [clausula]}})}
     end
   end
 
-  defp defs(tipo, nome, clausulas, nivel, escopo) do
-    [{params, _guarda, _corpo} | _] = clausulas
-    aridade = length(params)
+  defp defs(tipo, nome, {aridades, por_aridade}, nivel, escopo) do
+    case aridades do
+      [aridade] ->
+        defs_aridade(
+          tipo,
+          nome,
+          aridade,
+          Map.fetch!(por_aridade, aridade),
+          nivel,
+          escopo,
+          nome_metodo(nome),
+          true
+        )
+
+      _ ->
+        defs_multiplas(tipo, nome, aridades, por_aridade, nivel, escopo)
+    end
+  end
+
+  defp defs_aridade(tipo, nome, aridade, clausulas, nivel, escopo, assinatura_nome, marcar?) do
     decl = if tipo == :defp and escopo == :programa, do: "private def", else: "def"
-    assinatura = if escopo == :modulo, do: "self." <> nome, else: nome
+    assinatura = if escopo == :modulo, do: "self." <> assinatura_nome, else: assinatura_nome
 
     texto =
       case clausulas do
@@ -202,19 +228,84 @@ defmodule Transpilador.Codegen do
           metodo_case(decl, assinatura, nome, aridade, clausulas, nivel, escopo)
       end
 
-    if escopo == :modulo and tipo == :defp do
-      texto <> "\n#{ind(nivel)}private_class_method :#{nome}"
+    if marcar? and escopo == :modulo and tipo == :defp do
+      texto <> "\n#{ind(nivel)}private_class_method :#{assinatura_nome}"
     else
       texto
     end
   end
 
+  defp defs_multiplas(tipo, nome, aridades, por_aridade, nivel, escopo) do
+    internos = Enum.map(aridades, fn aridade -> {aridade, nome_interno(nome, aridade)} end)
+
+    texto_internos =
+      internos
+      |> Enum.map_join("\n", fn {aridade, interno} ->
+        defs_aridade(
+          tipo,
+          nome,
+          aridade,
+          Map.fetch!(por_aridade, aridade),
+          nivel,
+          escopo,
+          interno,
+          false
+        )
+      end)
+
+    assinatura = if escopo == :modulo, do: "self." <> nome_metodo(nome), else: nome_metodo(nome)
+    decl = if tipo == :defp and escopo == :programa, do: "private def", else: "def"
+    ind = ind(nivel)
+
+    ramos =
+      Enum.map_join(internos, "\n", fn {aridade, interno} ->
+        chamada_interna = interno <> "(" <> argumentos_internos(aridade) <> ")"
+        "#{ind(nivel + 1)}when #{aridade}\n#{ind(nivel + 2)}#{chamada_interna}"
+      end)
+
+    dispatcher =
+      "#{ind}#{decl} #{assinatura}(*args)\n" <>
+        "#{ind(nivel + 1)}case args.length\n" <>
+        ramos <>
+        "\n#{ind(nivel + 1)}else\n" <>
+        "#{ind(nivel + 2)}raise ArgumentError, \"nenhuma aridade de #{nome} corresponde\"\n" <>
+        "#{ind(nivel + 1)}end\n" <>
+        "#{ind}end"
+
+    privados =
+      if escopo == :modulo do
+        nomes =
+          if tipo == :defp do
+            [nome_metodo(nome) | Enum.map(internos, fn {_aridade, interno} -> interno end)]
+          else
+            Enum.map(internos, fn {_aridade, interno} -> interno end)
+          end
+
+        "\n#{ind}private_class_method " <> Enum.map_join(nomes, ", ", &(":" <> &1))
+      else
+        ""
+      end
+
+    texto_internos <> "\n" <> dispatcher <> privados
+  end
+
+  defp nome_interno(nome, aridade), do: "__transp_#{var_ruby(nome)}_#{aridade}"
+
+  defp argumentos_internos(0), do: ""
+  defp argumentos_internos(aridade), do: Enum.map_join(0..(aridade - 1), ", ", &"args[#{&1}]")
+
   defp metodo_simples(decl, assinatura, _nome, params, corpo, nivel, escopo) do
-    nomes = Enum.map_join(params, ", ", fn {:var, n} -> var_ruby(n) end)
+    nomes = Enum.map_join(params, ", ", &param_ruby(&1, nivel))
     ind = ind(nivel)
     corpo = corpo_bloco(corpo_lista(corpo), nivel + 1, escopo)
 
     "#{ind}#{decl} #{assinatura}(#{nomes})\n" <> corpo <> "\n#{ind}end"
+  end
+
+  defp param_ruby({:var, nome}, _nivel), do: var_ruby(nome)
+
+  defp param_ruby({:default, {:var, nome}, valor}, nivel) do
+    "#{var_ruby(nome)} = #{codigo(valor, nivel)}"
   end
 
   defp metodo_case(decl, assinatura, nome, aridade, clausulas, nivel, _escopo) do
@@ -310,6 +401,27 @@ defmodule Transpilador.Codegen do
     "{ |#{nomes}|\n" <> corpo_bloco(corpo_lista(corpo), nivel + 1) <> "\n#{ind}}"
   end
 
+  defp bloco_comparador([{:fn_clause, [esq, dir], nil, corpo}], nivel) do
+    case {esq, dir} do
+      {{:var, a}, {:var, b}} ->
+        ind = ind(nivel)
+
+        "{ |#{var_ruby(a)}, #{var_ruby(b)}|\n" <>
+          "#{ind(nivel + 1)}__cmp = begin\n" <>
+          corpo_bloco(corpo_lista(corpo), nivel + 2) <>
+          "\n#{ind(nivel + 1)}end\n" <>
+          "#{ind(nivel + 1)}__cmp ? -1 : 1\n" <>
+          "#{ind}}"
+
+      _ ->
+        erro("Enum.sort/2 com comparador complexo ainda nao suportado")
+    end
+  end
+
+  defp bloco_comparador(_clausulas, _nivel) do
+    erro("Enum.sort/2 com comparador complexo ainda nao suportado")
+  end
+
   defp bloco_case(clausulas, nivel) do
     [{:fn_clause, params, _guarda, _corpo} | _] = clausulas
     aridade = length(params)
@@ -394,8 +506,23 @@ defmodule Transpilador.Codegen do
 
   defp codigo({:sigil, nome, partes, mods}, nivel), do: sigil(nome, partes, mods, nivel)
 
-  defp codigo({:list, itens}, nivel),
-    do: "[" <> Enum.map_join(itens, ", ", &codigo(&1, nivel)) <> "]"
+  defp codigo({:list, itens}, nivel) do
+    cond do
+      itens != [] and Enum.all?(itens, &match?({:pair, _, _}, &1)) ->
+        "{" <>
+          Enum.map_join(itens, ", ", fn {:pair, chave, valor} ->
+            par_mapa(chave, valor, nivel)
+          end) <> "}"
+
+      Enum.any?(itens, &match?({:pair, _, _}, &1)) ->
+        erro("lista misturando itens e palavras-chave ainda nao suportada")
+
+      true ->
+        "[" <> Enum.map_join(itens, ", ", &codigo(&1, nivel)) <> "]"
+    end
+  end
+
+  defp codigo({:pair, chave, valor}, nivel), do: par_mapa(chave, valor, nivel)
 
   defp codigo({:tuple, itens}, nivel),
     do: "[" <> Enum.map_join(itens, ", ", &codigo(&1, nivel)) <> "]"
@@ -406,17 +533,27 @@ defmodule Transpilador.Codegen do
       "}"
   end
 
+  defp codigo({:map_update, mapa, pares}, nivel) do
+    "#{codigo(mapa, nivel)}.merge(#{mapa_hash(pares, nivel)})"
+  end
+
   defp codigo({:if, _, _, _} = no, nivel), do: gerar(no, nivel)
   defp codigo({:case, _, _} = no, nivel), do: gerar(no, nivel)
   defp codigo({:cond, _} = no, nivel), do: gerar(no, nivel)
   defp codigo({:fn, _} = no, nivel), do: gerar(no, nivel)
   defp codigo(outro, _nivel), do: erro("no ainda nao suportado: #{inspect(outro)}")
 
+  defp mapa_hash(pares, nivel) do
+    "{" <>
+      Enum.map_join(pares, ", ", fn {:pair, chave, valor} -> par_mapa(chave, valor, nivel) end) <>
+      "}"
+  end
+
   defp chamada({:var, nome}, args, nivel) do
     if alias?(nome) do
       erro("chamada de modulo sem ponto nao suportada: #{nome}")
     else
-      "#{nome}(#{codigo_args(args, nivel)})"
+      "#{nome_metodo(nome)}(#{codigo_args(args, nivel)})"
     end
   end
 
@@ -479,6 +616,18 @@ defmodule Transpilador.Codegen do
   defp chamada_modulo("Kernel", "min", [a, b], n), do: "[#{codigo(a, n)}, #{codigo(b, n)}].min"
   defp chamada_modulo("Kernel", "raise", [x], n), do: "raise(#{codigo(x, n)})"
   defp chamada_modulo("Kernel", funcao, args, n), do: "#{funcao}(#{codigo_args(args, n)})"
+
+  # Enum.sort/2 compara com funcao booleana; Ruby espera -1/0/1.
+  defp chamada_modulo("Enum", "sort", [enum, {:fn, clausulas}], n) do
+    "#{codigo(enum, n)}.sort #{bloco_comparador(clausulas, n)}"
+  end
+
+  defp chamada_modulo("Enum", "sort", [enum, fun], n) do
+    ind = ind(n)
+
+    "#{codigo(enum, n)}.sort { |a, b|\n" <>
+      "#{ind(n + 1)}(#{codigo(fun, n)}).call(a, b) ? -1 : 1\n#{ind}}"
+  end
 
   defp chamada_modulo("Enum", funcao, [enum, {:fn, clausulas}], n)
        when funcao in ~w(map filter reject each any? all? find count sort_by group_by flat_map take_while drop_while min_by max_by uniq_by) do
@@ -593,7 +742,7 @@ defmodule Transpilador.Codegen do
     do: "((#{codigo(r, n)}).match(#{codigo(s, n)})&.to_a || [])"
 
   defp chamada_modulo(modulo, funcao, args, n) do
-    "#{modulo_ruby(modulo)}.#{funcao}(#{codigo_args(args, n)})"
+    "#{modulo_ruby(modulo)}.#{nome_metodo(funcao)}(#{codigo_args(args, n)})"
   end
 
   defp inserir_pipe(esq, {:call, callee, args}), do: {:call, callee, [esq | args]}
@@ -623,11 +772,11 @@ defmodule Transpilador.Codegen do
   defp captura({:var, nome}) do
     if alias?(nome),
       do: erro("nao da para capturar modulo como funcao: #{nome}"),
-      else: "&method(:#{nome})"
+      else: "&method(:#{nome_metodo(nome)})"
   end
 
   defp captura({:dot, receptor, {:var, funcao}}) do
-    "&#{codigo(receptor, 0)}.method(:#{funcao})"
+    "&#{codigo(receptor, 0)}.method(:#{nome_metodo(funcao)})"
   end
 
   defp captura({:grouping, expr}), do: "&#{codigo(expr, 0)}"
@@ -665,12 +814,17 @@ defmodule Transpilador.Codegen do
     nomes =
       Enum.map(params, fn
         {:var, n} -> n
+        {:default, {:var, n}, _valor} -> n
         _ -> nil
       end)
 
     Enum.all?(nomes, &is_binary/1) and
       Enum.all?(nomes, &(not alias?(&1))) and
       length(nomes) == length(Enum.uniq(Enum.map(nomes, &var_ruby/1)))
+  end
+
+  defp nome_metodo(nome) do
+    if nome in @reservadas, do: nome <> "_", else: nome
   end
 
   defp var_ruby(nome) do
@@ -688,6 +842,168 @@ defmodule Transpilador.Codegen do
       end
 
     if base == "", do: "_var", else: base
+  end
+
+  # ============================================================
+  # Resolucao de aliases: alias Foo.Bar faz "Bar" virar "Foo.Bar"
+  # ============================================================
+
+  defp resolver_aliases({:program, corpo}), do: {:program, resolver_bloco(corpo, %{})}
+  defp resolver_aliases(ast), do: resolver_expr(ast, %{})
+
+  defp resolver_bloco(corpo, aliases) do
+    {corpo_rev, _aliases} =
+      Enum.reduce(corpo, {[], aliases}, fn
+        {:alias, caminho, apelido}, {acc, al} ->
+          caminho = resolver_caminho(caminho, al)
+          {acc, Map.put(al, apelido, caminho)}
+
+        stmt, {acc, al} ->
+          {[resolver_stmt(stmt, al) | acc], al}
+      end)
+
+    Enum.reverse(corpo_rev)
+  end
+
+  defp resolver_stmt({:defmodule, nome, corpo}, aliases) do
+    {:defmodule, nome, resolver_bloco(corpo, aliases)}
+  end
+
+  defp resolver_stmt({tipo, nome, params, guarda, corpo}, aliases) when tipo in [:def, :defp] do
+    params = Enum.map(params, &resolver_parametro(&1, aliases))
+    {tipo, nome, params, resolver_expr(guarda, aliases), resolver_expr(corpo, aliases)}
+  end
+
+  defp resolver_stmt(stmt, aliases), do: resolver_expr(stmt, aliases)
+
+  defp resolver_parametro({:default, padrao, valor}, aliases) do
+    {:default, padrao, resolver_expr(valor, aliases)}
+  end
+
+  defp resolver_parametro(padrao, _aliases), do: padrao
+
+  defp resolver_expr({:var, nome}, aliases) do
+    case Map.fetch(aliases, nome) do
+      {:ok, caminho} -> caminho_ast(caminho)
+      :error -> {:var, nome}
+    end
+  end
+
+  defp resolver_expr({:call, callee, args}, aliases) do
+    {:call, resolver_expr(callee, aliases), Enum.map(args, &resolver_expr(&1, aliases))}
+  end
+
+  defp resolver_expr({:dot, receptor, campo}, aliases) do
+    {:dot, resolver_expr(receptor, aliases), campo}
+  end
+
+  defp resolver_expr({:binary, op, esq, dir}, aliases) do
+    {:binary, op, resolver_expr(esq, aliases), resolver_expr(dir, aliases)}
+  end
+
+  defp resolver_expr({:unary, op, expr}, aliases) do
+    {:unary, op, resolver_expr(expr, aliases)}
+  end
+
+  defp resolver_expr({:grouping, expr}, aliases) do
+    {:grouping, resolver_expr(expr, aliases)}
+  end
+
+  defp resolver_expr({:list, itens}, aliases) do
+    {:list, Enum.map(itens, &resolver_expr(&1, aliases))}
+  end
+
+  defp resolver_expr({:pair, chave, valor}, aliases) do
+    {:pair, resolver_expr(chave, aliases), resolver_expr(valor, aliases)}
+  end
+
+  defp resolver_expr({:tuple, itens}, aliases) do
+    {:tuple, Enum.map(itens, &resolver_expr(&1, aliases))}
+  end
+
+  defp resolver_expr({:map, pares}, aliases) do
+    {:map,
+     Enum.map(pares, fn {:pair, chave, valor} ->
+       {:pair, resolver_expr(chave, aliases), resolver_expr(valor, aliases)}
+     end)}
+  end
+
+  defp resolver_expr({:map_update, mapa, pares}, aliases) do
+    {:map_update, resolver_expr(mapa, aliases),
+     Enum.map(pares, fn {:pair, chave, valor} ->
+       {:pair, resolver_expr(chave, aliases), resolver_expr(valor, aliases)}
+     end)}
+  end
+
+  defp resolver_expr({:string, partes}, aliases) do
+    {:string, resolver_partes(partes, aliases)}
+  end
+
+  defp resolver_expr({:sigil, nome, partes, mods}, aliases) do
+    {:sigil, nome, resolver_partes(partes, aliases), mods}
+  end
+
+  defp resolver_expr({:block, corpo}, aliases) do
+    {:block, resolver_bloco(corpo, aliases)}
+  end
+
+  defp resolver_expr({:if, condicao, corpo, senao}, aliases) do
+    {:if, resolver_expr(condicao, aliases), resolver_bloco(corpo, aliases),
+     if(senao, do: resolver_bloco(senao, aliases), else: nil)}
+  end
+
+  defp resolver_expr({:case, expr, clausulas}, aliases) do
+    clausulas =
+      Enum.map(clausulas, fn {:clause, padrao, guarda, corpo} ->
+        {:clause, padrao, resolver_expr(guarda, aliases), resolver_bloco(corpo, aliases)}
+      end)
+
+    {:case, resolver_expr(expr, aliases), clausulas}
+  end
+
+  defp resolver_expr({:cond, clausulas}, aliases) do
+    clausulas =
+      Enum.map(clausulas, fn {:clause, condicao, guarda, corpo} ->
+        {:clause, resolver_expr(condicao, aliases), resolver_expr(guarda, aliases),
+         resolver_bloco(corpo, aliases)}
+      end)
+
+    {:cond, clausulas}
+  end
+
+  defp resolver_expr({:fn, clausulas}, aliases) do
+    clausulas =
+      Enum.map(clausulas, fn {:fn_clause, params, guarda, corpo} ->
+        {:fn_clause, params, resolver_expr(guarda, aliases), resolver_bloco(corpo, aliases)}
+      end)
+
+    {:fn, clausulas}
+  end
+
+  defp resolver_expr(nil, _aliases), do: nil
+  defp resolver_expr(outro, _aliases), do: outro
+
+  defp resolver_partes(partes, aliases) do
+    Enum.map(partes, fn
+      {:interp, expr} -> {:interp, resolver_expr(expr, aliases)}
+      parte -> parte
+    end)
+  end
+
+  defp resolver_caminho(caminho, aliases) do
+    [primeiro | resto] = String.split(caminho, ".")
+
+    case Map.fetch(aliases, primeiro) do
+      {:ok, base} -> Enum.join([base | resto], ".")
+      :error -> caminho
+    end
+  end
+
+  defp caminho_ast(caminho) do
+    caminho
+    |> String.split(".")
+    |> Enum.map(&{:var, &1})
+    |> Enum.reduce(fn parte, acc -> {:dot, acc, parte} end)
   end
 
   defp alias?(nome), do: String.match?(nome, ~r/^[A-Z]/)
@@ -724,6 +1040,10 @@ defmodule Transpilador.Codegen do
   end
 
   defp par_mapa(chave, valor, nivel), do: "#{codigo(chave, nivel)} => #{codigo(valor, nivel)}"
+
+  defp padrao({:default, _padrao, _valor}) do
+    erro("parametro com valor padrao so e suportado em funcao de uma clausula")
+  end
 
   defp padrao({:var, "_"}), do: "_"
   defp padrao({:var, nome}), do: if(alias?(nome), do: nome, else: var_ruby(nome))

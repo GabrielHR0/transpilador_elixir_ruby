@@ -84,6 +84,19 @@ defmodule Transpilador.Ast do
     {:program, corpo}
   end
 
+  # Ponto e virgula separa statements e pode ser ignorado.
+  defp bloco([%Token{type: :semicolon} | resto], acc, paradas) do
+    bloco(resto, acc, paradas)
+  end
+
+  # Atributos de modulo (@moduledoc, @spec, ...) sao ignorados.
+  defp bloco([%Token{type: :at}, %Token{type: :identifier, line: linha} | resto], acc, paradas) do
+    bloco(pular_linha(resto, linha), acc, paradas)
+  end
+
+  # Fim da entrada: devolve statements acumulados.
+  defp bloco([], acc, _paradas), do: {Enum.reverse(acc), [], :eof}
+
   # Le statements ate um token de parada (:eof, :end, :else), sem consumi-lo.
   defp bloco([%Token{type: tipo} | _] = tokens, acc, paradas) do
     if tipo in paradas do
@@ -93,6 +106,9 @@ defmodule Transpilador.Ast do
       bloco(resto, [stmt | acc], paradas)
     end
   end
+
+  defp pular_linha([%Token{line: linha} | resto], linha), do: pular_linha(resto, linha)
+  defp pular_linha(resto, _linha), do: resto
 
   # Um comando e uma definicao ou uma expressao.
   defp comando([%Token{type: :identifier, lexeme: "defmodule"} | resto]),
@@ -107,22 +123,88 @@ defmodule Transpilador.Ast do
   defp comando([%Token{type: :identifier, lexeme: "if"} | resto]),
     do: expressao_if(resto)
 
+  defp comando([%Token{type: :identifier, lexeme: "unless"} | resto]),
+    do: expressao_unless(resto)
+
   defp comando([%Token{type: :identifier, lexeme: "case"} | resto]),
     do: expressao_case(resto)
 
   defp comando([%Token{type: :identifier, lexeme: "cond"} | resto]),
     do: expressao_cond(resto)
 
+  defp comando([%Token{type: :identifier, lexeme: "alias"} | resto]),
+    do: definicao_alias(resto)
+
+  defp comando([%Token{type: :identifier, lexeme: nome} | _])
+       when nome in ["import", "use"] do
+    raise "declaracao '#{nome}' ainda nao suportada"
+  end
+
   defp comando(tokens), do: expressao(tokens, 0)
 
-  # defmodule Nome do ... end
-  defp definicao_modulo([
-         %Token{type: :identifier, lexeme: nome},
-         %Token{type: :do} | resto
-       ]) do
-    {corpo, [%Token{type: :end} | resto2], :end} = bloco(resto, [], [:end])
-    {{:defmodule, nome, corpo}, resto2}
+  # defmodule Nome do ... end / defmodule Foo.Bar do ... end
+  defp definicao_modulo(tokens) do
+    {nome, resto} = caminho_alias(tokens, [])
+    [%Token{type: :do} | resto2] = resto
+    {corpo, [%Token{type: :end} | resto3], :end} = bloco(resto2, [], [:end])
+    {{:defmodule, nome, corpo}, resto3}
   end
+
+  # alias Foo.Bar / alias Foo.Bar, as: Baz
+  defp definicao_alias(tokens) do
+    {caminho, resto} = caminho_alias(tokens, [])
+    {apelido, resto2} = apelido_alias(resto, caminho)
+    {{:alias, caminho, apelido}, resto2}
+  end
+
+  defp caminho_alias([%Token{type: :identifier, lexeme: nome} | resto], []) do
+    if nome_alias?(nome) do
+      caminho_alias(resto, [nome])
+    else
+      raise "alias esperava um modulo com inicial maiuscula"
+    end
+  end
+
+  defp caminho_alias([%Token{type: :dot}, %Token{type: :identifier, lexeme: nome} | resto], acc) do
+    if nome_alias?(nome) do
+      caminho_alias(resto, [nome | acc])
+    else
+      raise "alias esperava um modulo com inicial maiuscula"
+    end
+  end
+
+  defp caminho_alias([%Token{type: :dot}, %Token{type: :left_brace} | _], _acc) do
+    raise "alias multiplo (Foo.{Bar, Baz}) ainda nao suportado"
+  end
+
+  defp caminho_alias(resto, acc), do: {acc |> Enum.reverse() |> Enum.join("."), resto}
+
+  defp apelido_alias(
+         [
+           %Token{type: :comma},
+           %Token{type: :identifier, lexeme: "as"},
+           %Token{type: :colon},
+           %Token{type: :identifier, lexeme: nome}
+           | resto
+         ],
+         _caminho
+       ) do
+    if nome_alias?(nome) do
+      {nome, resto}
+    else
+      raise "alias com 'as:' esperava um modulo com inicial maiuscula"
+    end
+  end
+
+  defp apelido_alias([%Token{type: :comma} | _], _caminho) do
+    raise "opcoes de alias ainda nao suportadas"
+  end
+
+  defp apelido_alias(resto, caminho) do
+    {caminho |> String.split(".") |> List.last(), resto}
+  end
+
+  defp nome_alias?(nome), do: String.match?(nome, ~r/^[A-Z]/)
 
   # def/defp nome(args) ...
   defp definicao_funcao(tipo, [
@@ -141,6 +223,17 @@ defmodule Transpilador.Ast do
        ]) do
     {corpo, [%Token{type: :end} | resto2], :end} = bloco(resto, [], [:end])
     {{tipo, nome, [], nil, {:block, corpo}}, resto2}
+  end
+
+  # def/defp nome, do: expr (sem parenteses e sem corpo em bloco)
+  defp definicao_funcao(tipo, [
+         %Token{type: :identifier, lexeme: nome},
+         %Token{type: :comma},
+         %Token{type: :do},
+         %Token{type: :colon} | resto
+       ]) do
+    {expr, resto2} = expressao(resto, 0)
+    {{tipo, nome, [], nil, {:block, [expr]}}, resto2}
   end
 
   # Guarda opcional depois dos parametros: when condicao
@@ -170,7 +263,7 @@ defmodule Transpilador.Ast do
   defp parametros([%Token{type: :right_paren} | resto], acc), do: {Enum.reverse(acc), resto}
 
   defp parametros(tokens, acc) do
-    {padrao, resto} = expressao(tokens, 0)
+    {padrao, resto} = parametro(tokens)
 
     case resto do
       [%Token{type: :comma} | resto2] -> parametros(resto2, [padrao | acc])
@@ -179,20 +272,66 @@ defmodule Transpilador.Ast do
     end
   end
 
-  # if cond do ... end   /   if cond do ... else ... end
-  defp expressao_if(resto) do
-    {condicao, resto2} = expressao(resto, 0)
-    [%Token{type: :do} | resto3] = resto2
+  defp parametro(tokens) do
+    {padrao, resto} = expressao(tokens, 0)
 
-    case bloco(resto3, [], [:else, :end]) do
-      {corpo, [%Token{type: :end} | resto4], :end} ->
-        {{:if, condicao, corpo, nil}, resto4}
+    case resto do
+      [%Token{type: :default} | resto2] ->
+        {valor, resto3} = expressao(resto2, 0)
+        {{:default, padrao, valor}, resto3}
 
-      {corpo, [%Token{type: :else} | resto4], :else} ->
-        {senao, [%Token{type: :end} | resto5], :end} = bloco(resto4, [], [:end])
-        {{:if, condicao, corpo, senao}, resto5}
+      _ ->
+        {padrao, resto}
     end
   end
+
+  # if cond do ... end   /   if cond, do: ... [, else: ...]
+  defp expressao_if(resto) do
+    {condicao, resto2} = expressao(resto, 0)
+    {corpo, senao, resto3} = corpo_condicional(resto2)
+    {{:if, condicao, corpo, senao}, resto3}
+  end
+
+  # unless cond do ... [else ...] end   /   unless cond, do: ... [, else: ...]
+  defp expressao_unless(resto) do
+    {condicao, resto2} = expressao(resto, 0)
+    {corpo, senao, resto3} = corpo_condicional(resto2)
+    {{:if, {:unary, :not, condicao}, corpo, senao}, resto3}
+  end
+
+  defp corpo_condicional([%Token{type: :do} | resto]) do
+    case bloco(resto, [], [:else, :end]) do
+      {corpo, [%Token{type: :end} | resto2], :end} ->
+        {corpo, nil, resto2}
+
+      {corpo, [%Token{type: :else} | resto2], :else} ->
+        {senao, [%Token{type: :end} | resto3], :end} = bloco(resto2, [], [:end])
+        {corpo, senao, resto3}
+    end
+  end
+
+  defp corpo_condicional([
+         %Token{type: :comma},
+         %Token{type: :do},
+         %Token{type: :colon} | resto
+       ]) do
+    {expr, resto2} = expressao(resto, 0)
+    {senao, resto3} = corpo_else_inline(resto2)
+    {[expr], senao, resto3}
+  end
+
+  defp corpo_condicional(_resto), do: raise("esperava do ... end ou , do: ...")
+
+  defp corpo_else_inline([
+         %Token{type: :comma},
+         %Token{type: :else},
+         %Token{type: :colon} | resto
+       ]) do
+    {expr, resto2} = expressao(resto, 0)
+    {[expr], resto2}
+  end
+
+  defp corpo_else_inline(resto), do: {nil, resto}
 
   # case expr do padrao -> corpo ... end
   defp expressao_case(resto) do
@@ -363,13 +502,32 @@ defmodule Transpilador.Ast do
   end
 
   defp primario([%Token{type: :percent}, %Token{type: :left_brace} | resto]) do
-    {pares, resto2} = pares_mapa(resto, [])
-    {{:map, pares}, resto2}
+    case resto do
+      [%Token{type: :right_brace} | resto2] ->
+        {{:map, []}, resto2}
+
+      _ ->
+        {primeira, resto2} = expressao(resto, 0)
+
+        case resto2 do
+          [%Token{type: :bar} | resto3] ->
+            {pares, resto4} = pares_mapa(resto3, [])
+            {{:map_update, primeira, pares}, resto4}
+
+          _ ->
+            {par, resto3} = par_mapa(primeira, resto2)
+            {pares, resto4} = continuar_pares(resto3, [par])
+            {{:map, pares}, resto4}
+        end
+    end
   end
 
   # ---- palavras-chave que viram expressao: if, case, cond, fn ----
 
   defp primario([%Token{type: :identifier, lexeme: "if"} | resto]), do: expressao_if(resto)
+
+  defp primario([%Token{type: :identifier, lexeme: "unless"} | resto]),
+    do: expressao_unless(resto)
 
   defp primario([%Token{type: :identifier, lexeme: "case"} | resto]),
     do: expressao_case(resto)
@@ -420,6 +578,12 @@ defmodule Transpilador.Ast do
     posfixo({:grouping, expr}, resto3)
   end
 
+  defp primario([%Token{type: tipo, lexeme: lexeme, line: line, column: col} | _]) do
+    raise "token inesperado #{inspect(lexeme)} (#{tipo}) na linha #{line}, coluna #{col}"
+  end
+
+  defp primario([]), do: raise("fim inesperado: esperava uma expressao")
+
   # ============================================================
   # Helpers usados pelo primario
   # ============================================================
@@ -447,7 +611,7 @@ defmodule Transpilador.Ast do
   end
 
   defp argumentos(tokens, acc) do
-    {arg, resto} = expressao(tokens, 0)
+    {arg, resto} = argumento(tokens)
 
     case resto do
       [%Token{type: :comma} | resto2] -> argumentos(resto2, [arg | acc])
@@ -459,7 +623,7 @@ defmodule Transpilador.Ast do
   # Le argumentos de chamada sem parenteses: "foo 1, 2" -> [1, 2].
   # Cada argumento consome a expressao inteira ate achar uma virgula.
   defp argumentos_sem_parens(tokens, acc) do
-    {arg, resto} = expressao(tokens, 0)
+    {arg, resto} = argumento(tokens)
 
     case resto do
       [%Token{type: :comma} | resto2] -> argumentos_sem_parens(resto2, [arg | acc])
@@ -467,12 +631,40 @@ defmodule Transpilador.Ast do
     end
   end
 
+  # Argumento normal ou palavra-chave "a: 1".
+  defp argumento([
+         %Token{type: :identifier, lexeme: nome},
+         %Token{type: :colon} | resto
+       ]) do
+    {valor, resto2} = expressao(resto, 0)
+    {{:pair, {:literal, String.to_atom(nome)}, valor}, resto2}
+  end
+
+  defp argumento(tokens), do: expressao(tokens, 0)
+
   # Le itens de uma lista/tupla separados por virgula, ate o token de fechamento.
   defp elementos([%Token{type: tipo} | resto], acc, tipo), do: {Enum.reverse(acc), resto}
 
+  defp elementos(
+         [
+           %Token{type: :identifier, lexeme: nome},
+           %Token{type: :colon} | resto
+         ],
+         acc,
+         fechamento
+       )
+       when fechamento == :right_bracket do
+    {valor, resto2} = expressao(resto, 0)
+    par = {:pair, {:literal, String.to_atom(nome)}, valor}
+    continuar_elementos(par, resto2, acc, fechamento)
+  end
+
   defp elementos(tokens, acc, fechamento) do
     {item, resto} = expressao(tokens, 0)
+    continuar_elementos(item, resto, acc, fechamento)
+  end
 
+  defp continuar_elementos(item, resto, acc, fechamento) do
     case resto do
       [%Token{type: :comma} | resto2] ->
         elementos(resto2, [item | acc], fechamento)
@@ -486,13 +678,13 @@ defmodule Transpilador.Ast do
   end
 
   # Le pares de um mapa: chave => valor  ou  chave: valor.
-  defp pares_mapa([%Token{type: :right_brace} | resto], acc) do
-    {Enum.reverse(acc), resto}
-  end
-
   defp pares_mapa(tokens, acc) do
     {chave, resto} = expressao(tokens, 0)
+    {par, resto2} = par_mapa(chave, resto)
+    continuar_pares(resto2, [par | acc])
+  end
 
+  defp par_mapa(chave, resto) do
     {chave, valor, resto2} =
       case resto do
         [%Token{type: :arrow} | r] ->
@@ -501,20 +693,25 @@ defmodule Transpilador.Ast do
 
         [%Token{type: :colon} | r] ->
           {valor, r2} = expressao(r, 0)
-          # "a: 1" tem chave atomo :a, nao a variavel a
           {chave_como_atomo(chave), valor, r2}
 
         _ ->
           raise "esperava '=>' ou ':' dentro do mapa"
       end
 
-    par = {:pair, chave, valor}
+    {{:pair, chave, valor}, resto2}
+  end
 
-    case resto2 do
-      [%Token{type: :comma} | r] -> pares_mapa(r, [par | acc])
-      [%Token{type: :right_brace} | _] -> pares_mapa(resto2, [par | acc])
-      _ -> raise "esperava ',' ou '}' no mapa"
-    end
+  defp continuar_pares([%Token{type: :comma} | r], acc) do
+    pares_mapa(r, acc)
+  end
+
+  defp continuar_pares([%Token{type: :right_brace} | resto], acc) do
+    {Enum.reverse(acc), resto}
+  end
+
+  defp continuar_pares(_, _) do
+    raise "esperava ',' ou '}' no mapa"
   end
 
   # Pos-fixo de ponto: a.b, a.b(), a.b 1, a.b.c

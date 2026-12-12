@@ -28,9 +28,12 @@ defmodule Transpilador.Semantico do
     env
   end
 
+  # Declaracao de alias nao introduz variavel; o codegen emite o alias Ruby.
+  defp inferir({:alias, _caminho, _apelido}, env), do: env
+
   # Cada def/defp recebe os parametros (padroes) no seu proprio escopo.
   defp inferir({tipo, _nome, params, guarda, corpo}, env) when tipo in [:def, :defp] do
-    env_params = Enum.reduce(params, MapSet.new(), &inferir_padrao/2)
+    env_params = Enum.reduce(params, MapSet.new(), &inferir_parametro/2)
     env_params = inferir_guarda(guarda, env_params)
     inferir(corpo, env_params)
     env
@@ -118,9 +121,22 @@ defmodule Transpilador.Semantico do
   defp inferir({:list, itens}, env), do: Enum.reduce(itens, env, &inferir/2)
   defp inferir({:tuple, itens}, env), do: Enum.reduce(itens, env, &inferir/2)
 
+  defp inferir({:pair, chave, valor}, env) do
+    env = inferir(chave, env)
+    inferir(valor, env)
+  end
+
   defp inferir({:map, pares}, env) do
     Enum.reduce(pares, env, fn {:pair, chave, valor}, env ->
       env = inferir(chave, env)
+      inferir(valor, env)
+    end)
+  end
+
+  defp inferir({:map_update, mapa, pares}, env) do
+    env = inferir(mapa, env)
+
+    Enum.reduce(pares, env, fn {:pair, _chave, valor}, env ->
       inferir(valor, env)
     end)
   end
@@ -137,6 +153,14 @@ defmodule Transpilador.Semantico do
     Enum.reduce(variaveis_padrao(padrao), env, &MapSet.put(&2, &1))
   end
 
+  # Parametro com valor padrao: o padrao liga variaveis e o valor e analisado.
+  defp inferir_parametro({:default, padrao, valor}, env) do
+    env = inferir_padrao(padrao, env)
+    inferir(valor, env)
+  end
+
+  defp inferir_parametro(padrao, env), do: inferir_padrao(padrao, env)
+
   # Analisa a guarda (quando existir) e devolve o ambiente.
   defp inferir_guarda(nil, env), do: env
   defp inferir_guarda(guarda, env), do: inferir(guarda, env)
@@ -144,6 +168,7 @@ defmodule Transpilador.Semantico do
   # Variaveis ligadas por um padrao de case (ignora "_").
   defp variaveis_padrao({:var, "_"}), do: []
   defp variaveis_padrao({:var, nome}), do: [nome]
+  defp variaveis_padrao({:default, padrao, _valor}), do: variaveis_padrao(padrao)
   defp variaveis_padrao({:literal, _valor}), do: []
   defp variaveis_padrao({:grouping, expr}), do: variaveis_padrao(expr)
   defp variaveis_padrao({:unary, _op, expr}), do: variaveis_padrao(expr)

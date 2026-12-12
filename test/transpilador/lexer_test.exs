@@ -129,6 +129,46 @@ defmodule Transpilador.LexerTest do
              Lexer.tokenize("1.5e10")
   end
 
+  test "float sem ponto e com expoente" do
+    assert [%Token{type: :float, lexeme: "1e10", literal: 1.0e10}, %Token{type: :eof}] =
+             Lexer.tokenize("1e10")
+  end
+
+  test "inteiros com bases e underscores" do
+    assert [%Token{type: :integer, lexeme: "0xFF", literal: 255}, %Token{type: :eof}] =
+             Lexer.tokenize("0xFF")
+
+    assert [%Token{type: :integer, lexeme: "0b1010", literal: 10}, %Token{type: :eof}] =
+             Lexer.tokenize("0b1010")
+
+    assert [%Token{type: :integer, lexeme: "0o17", literal: 15}, %Token{type: :eof}] =
+             Lexer.tokenize("0o17")
+
+    assert [%Token{type: :integer, lexeme: "1_000_000", literal: 1_000_000}, %Token{type: :eof}] =
+             Lexer.tokenize("1_000_000")
+  end
+
+  test "float com underscores" do
+    assert [%Token{type: :float, lexeme: "1_000.5", literal: 1000.5}, %Token{type: :eof}] =
+             Lexer.tokenize("1_000.5")
+  end
+
+  test "numero invalido gera erro" do
+    assert_raise RuntimeError, ~r/underscore/, fn -> Lexer.tokenize("1_") end
+    assert_raise RuntimeError, ~r/incompleto/, fn -> Lexer.tokenize("0x") end
+    assert_raise RuntimeError, ~r/sufixo/, fn -> Lexer.tokenize("12abc") end
+  end
+
+  test "heredoc ainda nao suportado gera erro claro" do
+    assert_raise RuntimeError, ~r/heredoc/, fn -> Lexer.tokenize("\"\"\"\noi\n\"\"\"") end
+  end
+
+  test "caractere nao reconhecido gera erro com posicao" do
+    assert_raise RuntimeError, ~r/caractere inesperado.*linha 1, coluna 1/, fn ->
+      Lexer.tokenize("'abc'")
+    end
+  end
+
   test "range nao vira float" do
     assert [
              %Token{type: :integer, lexeme: "1"},

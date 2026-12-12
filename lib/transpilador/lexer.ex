@@ -272,21 +272,58 @@ defmodule Transpilador.Lexer do
     scan(rest, line, col + 1, [token | acc])
   end
 
-  # Identificação de numero inteiro
+  # Inteiros em outras bases: 0xFF, 0b1010, 0o17 (com underscores)
+  defp scan(<<?0, prefix, rest::binary>>, line, col, acc)
+       when prefix in [?x, ?X, ?b, ?B, ?o, ?O] do
+    base = if prefix in [?x, ?X], do: 16, else: if(prefix in [?b, ?B], do: 2, else: 8)
+    digito = if base == 16, do: &hex_digit?/1, else: &number_digit?/1
+    {digits, leftover} = take_while(rest, digito, [])
+    validar_digitos!(digits, line, col)
+    validar_fim_numero!(leftover, line, col)
+
+    valor =
+      try do
+        String.to_integer(String.replace(digits, "_", ""), base)
+      rescue
+        ArgumentError -> erro_numero!("digitos invalidos para a base #{base}", line, col)
+      end
+
+    lexeme = <<?0, prefix>> <> digits
+    token = Token.new(:integer, lexeme, valor, line, col)
+    scan(leftover, line, col + String.length(lexeme), [token | acc])
+  end
+
+  # Numeros decimais: 42, 1_000, 3.14, 1.5e10
   defp scan(<<c::utf8, _::binary>> = source, line, col, acc) when c in ?0..?9 do
-    {int_part, rest} = take_while(source, &(&1 in ?0..?9), [])
+    {int_part, rest} = take_while(source, &number_digit?/1, [])
+    validar_digitos!(int_part, line, col)
 
     case rest do
       <<?., d::utf8, _::binary>> when d in ?0..?9 ->
         <<?., after_dot::binary>> = rest
-        {frac, rest2} = take_while(after_dot, &(&1 in ?0..?9), [])
-        {exp, rest3} = take_exponent(rest2)
+        {frac, rest2} = take_while(after_dot, &number_digit?/1, [])
+        validar_digitos!(frac, line, col)
+        {exp, rest3} = take_exponent(rest2, line, col)
+        validar_fim_numero!(rest3, line, col)
+
         lexeme = int_part <> "." <> frac <> exp
-        token = Token.new(:float, lexeme, String.to_float(lexeme), line, col)
+        limpo = String.replace(lexeme, "_", "")
+        token = Token.new(:float, lexeme, parse_float!(limpo, line, col), line, col)
+        scan(rest3, line, col + String.length(lexeme), [token | acc])
+
+      <<e, _::binary>> when e in [?e, ?E] ->
+        {exp, rest3} = take_exponent(rest, line, col)
+        validar_fim_numero!(rest3, line, col)
+
+        lexeme = int_part <> exp
+        limpo = String.replace(lexeme, "_", "")
+        token = Token.new(:float, lexeme, parse_float!(limpo, line, col), line, col)
         scan(rest3, line, col + String.length(lexeme), [token | acc])
 
       _ ->
-        token = Token.new(:integer, int_part, String.to_integer(int_part), line, col)
+        validar_fim_numero!(rest, line, col)
+        valor = String.to_integer(String.replace(int_part, "_", ""))
+        token = Token.new(:integer, int_part, valor, line, col)
         scan(rest, line, col + String.length(int_part), [token | acc])
     end
   end
@@ -300,6 +337,11 @@ defmodule Transpilador.Lexer do
   defp scan(<<??, c::utf8, rest::binary>>, line, col, acc) do
     token = Token.new(:char, <<??>> <> <<c::utf8>>, c, line, col)
     scan(rest, line, col + 2, [token | acc])
+  end
+
+  # Heredoc ainda nao suportado: falhar claramente em vez de gerar codigo errado.
+  defp scan(<<?", ?", ?", _::binary>>, line, col, _acc) do
+    raise "heredoc (\"\"\") ainda nao suportado na linha #{line}, coluna #{col}"
   end
 
   # String: "..." com escapes, multiplas linhas e interpolacao (#{...})
@@ -322,6 +364,10 @@ defmodule Transpilador.Lexer do
     scan(leftover, line, col + String.length(lexeme), [token | acc])
   end
 
+  defp scan(<<c::utf8, _::binary>>, line, col, _acc) do
+    raise "caractere inesperado #{inspect(<<c::utf8>>)} na linha #{line}, coluna #{col}"
+  end
+
   defp ident_char?(c), do: c in ?a..?z or c in ?A..?Z or c in ?0..?9 or c == ?_
 
   # Identificadores podem terminar em ? ou ! (ex.: valido?, salvar!)
@@ -336,29 +382,52 @@ defmodule Transpilador.Lexer do
 
   defp take_atom_suffix(name, leftover), do: {name, leftover}
 
-  defp take_exponent(<<e, rest::binary>>) when e in [?e, ?E] do
-    {digits, leftover} = take_signed_digits(rest)
+  defp take_exponent(<<e, rest::binary>>, line, col) when e in [?e, ?E] do
+    {sinal, resto} = take_exponent_sign(rest)
+    {digits, leftover} = take_while(resto, &number_digit?/1, [])
+    validar_digitos!(digits, line, col)
+    {<<e>> <> sinal <> digits, leftover}
+  end
 
-    if digits == "" do
-      {"", <<e, rest::binary>>}
-    else
-      {<<e>> <> digits, leftover}
+  defp take_exponent(rest, _line, _col), do: {"", rest}
+
+  defp take_exponent_sign(<<s, rest::binary>>) when s in [?+, ?-], do: {<<s>>, rest}
+  defp take_exponent_sign(rest), do: {"", rest}
+
+  defp number_digit?(c), do: c in ?0..?9 or c == ?_
+
+  defp hex_digit?(c) do
+    c in ?0..?9 or c in ?a..?f or c in ?A..?F or c == ?_
+  end
+
+  defp validar_digitos!("", line, col) do
+    erro_numero!("numero incompleto", line, col)
+  end
+
+  defp validar_digitos!(digits, line, col) do
+    if String.starts_with?(digits, "_") or String.ends_with?(digits, "_") or
+         String.contains?(digits, "__") do
+      erro_numero!("uso invalido de underscore no numero", line, col)
     end
   end
 
-  defp take_exponent(rest), do: {"", rest}
+  defp validar_fim_numero!(<<c::utf8, _::binary>>, line, col)
+       when c in ?a..?z or c in ?A..?Z or c == ?_ do
+    erro_numero!("sufixo invalido depois do numero", line, col)
+  end
 
-  defp take_signed_digits(<<s, rest::binary>>) when s in [?+, ?-] do
-    {digits, leftover} = take_while(rest, &(&1 in ?0..?9), [])
+  defp validar_fim_numero!(_rest, _line, _col), do: :ok
 
-    if digits == "" do
-      {"", <<s, rest::binary>>}
-    else
-      {<<s>> <> digits, leftover}
+  defp parse_float!(texto, line, col) do
+    case Float.parse(texto) do
+      {valor, ""} -> valor
+      _ -> erro_numero!("float invalido", line, col)
     end
   end
 
-  defp take_signed_digits(rest), do: take_while(rest, &(&1 in ?0..?9), [])
+  defp erro_numero!(mensagem, line, col) do
+    raise "#{mensagem} na linha #{line}, coluna #{col}"
+  end
 
   defp escape_char(?n), do: 10
   defp escape_char(?t), do: 9
