@@ -368,18 +368,40 @@ pair          → key "=>" expr | atom ":" expr
 
 **Pré-requisitos:** Elixir 1.14+ / Erlang/OTP 25+ e Ruby 3.0+ instalados e no `PATH`.
 
+**Instalação (oficial):**
+
+*Elixir + Erlang/OTP:*
+- **Windows:** Baixe o instalador em https://elixir-lang.org/install.html#windows (inclui Erlang/OTP) ou use `choco install elixir` / `scoop install elixir`
+- **macOS:** `brew install elixir` (instala Erlang automaticamente)
+- **Linux (Ubuntu/Debian):** 
+  ```bash
+  # Via repositório Erlang Solutions (recomendado para versão atual)
+  wget https://packages.erlang-solutions.com/erlang-solutions_2.0_all.deb && sudo dpkg -i erlang-solutions_2.0_all.deb
+  sudo apt-get update && sudo apt-get install esl-erlang elixir
+  ```
+- **Docker:** `docker run -it --rm elixir:1.15` (imagem oficial)
+
+*Ruby 3.0+:*
+- **Windows:** RubyInstaller em https://rubyinstaller.org/downloads/ (versão "with Devkit" recomendada)
+- **macOS:** `brew install ruby` (ou use rbenv/rvm para múltiplas versões)
+- **Linux:** `sudo apt-get install ruby-full` (Ubuntu/Debian) ou use rbenv/rvm
+- **Docker:** `docker run -it --rm ruby:3.2`
+
+*Verificar instalação:*
 ```bash
-# Compilar
+elixir --version    # Elixir 1.14+, OTP 25+
+ruby --version      # Ruby 3.0+
+```
+
+**Compilar e testar:**
+```bash
 mix compile
+mix test            # 72/73 passam (1 falha esperada: teste que aguardava 'for' não suportado)
+```
 
-# Testes (72/73 passam; 1 falha esperada: teste que aguardava 'for' não suportado)
-mix test
-
-# Transpilar um arquivo
+**Transpilar e executar:**
+```bash
 mix transpilar exemplos-origem/07_mdc.exs
-# Gera exemplos-origem/07_mdc.rb
-
-# Executar Ruby gerado
 ruby exemplos-origem/07_mdc.rb
 ```
 

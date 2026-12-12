@@ -688,6 +688,31 @@ pair          → key "=>" expr | atom ":" expr
 
 \textbf{Pré-requisitos:} Elixir 1.14+ / Erlang/OTP 25+ e Ruby 3.0+ instalados e no \texttt{PATH}.
 
+\textbf{Instalação (oficial):}
+
+\begin{itemize}
+    \item \textbf{Elixir + Erlang/OTP:}
+    \begin{itemize}
+        \item \textit{Windows:} Baixe o instalador em \url{https://elixir-lang.org/install.html\#windows} (inclui Erlang/OTP) ou use \texttt{choco install elixir} / \texttt{scoop install elixir}
+        \item \textit{macOS:} \texttt{brew install elixir} (instala Erlang automaticamente)
+        \item \textit{Linux (Ubuntu/Debian):} Via repositório Erlang Solutions:
+        \begin{lstlisting}[style=ebnf]
+wget https://packages.erlang-solutions.com/erlang-solutions_2.0_all.deb && sudo dpkg -i erlang-solutions_2.0_all.deb
+sudo apt-get update && sudo apt-get install esl-erlang elixir
+        \end{lstlisting}
+        \item \textit{Docker:} \texttt{docker run -it --rm elixir:1.15}
+    \end{itemize}
+    \item \textbf{Ruby 3.0+:}
+    \begin{itemize}
+        \item \textit{Windows:} RubyInstaller em \url{https://rubyinstaller.org/downloads/} (versão "with Devkit")
+        \item \textit{macOS:} \texttt{brew install ruby} (ou rbenv/rvm)
+        \item \textit{Linux:} \texttt{sudo apt-get install ruby-full} (Ubuntu/Debian) ou rbenv/rvm
+        \item \textit{Docker:} \texttt{docker run -it --rm ruby:3.2}
+    \end{itemize}
+    \item \textbf{Verificar:} \texttt{elixir --version} (Elixir 1.14+, OTP 25+) e \texttt{ruby --version} (Ruby 3.0+)
+\end{itemize}
+
+\textbf{Compilar e testar:}
 \begin{lstlisting}[style=ebnf, caption={Comandos para compilação, testes e transpilação}, label={lst:comandos-execucao}]
 # Compilar
 mix compile
