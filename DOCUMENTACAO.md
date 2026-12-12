@@ -92,12 +92,7 @@ O desenvolvimento seguiu abordagem incremental por fases de compilador: primeiro
 
 Para executar a suíte de testes:
 ```bash
-# PowerShell: configurar PATH para OTP/Elixir
-$otp = "$env:USERPROFILE\.elixir-install\installs\otp\29.1\bin"
-$elx = "$env:USERPROFILE\.elixir-install\installs\elixir\1.20.5-otp-29\bin"
-$env:PATH = "$otp;$elx;$env:PATH"
-
-# Compilar e testar
+# Pré-requisitos: Elixir 1.14+ / Erlang/OTP 25+ e Ruby 3.0+ no PATH
 mix compile
 mix test            # 73 testes unitários (codegen, parser, semântico)
 ```
@@ -370,16 +365,14 @@ pair          → key "=>" expr | atom ":" expr
 (Ver Seção 3.3)
 
 ### C. Como Executar / Comandos
-```bash
-# Configurar PATH (PowerShell)
-$otp = "$env:USERPROFILE\.elixir-install\installs\otp\29.1\bin"
-$elx = "$env:USERPROFILE\.elixir-install\installs\elixir\1.20.5-otp-29\bin"
-$env:PATH = "$otp;$elx;$env:PATH"
 
+**Pré-requisitos:** Elixir 1.14+ / Erlang/OTP 25+ e Ruby 3.0+ instalados e no `PATH`.
+
+```bash
 # Compilar
 mix compile
 
-# Testes
+# Testes (72/73 passam; 1 falha esperada: teste que aguardava 'for' não suportado)
 mix test
 
 # Transpilar um arquivo

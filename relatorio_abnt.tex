@@ -686,16 +686,13 @@ pair          → key "=>" expr | atom ":" expr
 
 \apendice{Apêndice C — Como Executar / Comandos}
 
-\begin{lstlisting}[style=ebnf, caption={Comandos para compilação, testes e transpilação}, label={lst:comandos-execucao}]
-# Configurar PATH (PowerShell)
-$otp = "$env:USERPROFILE\.elixir-install\installs\otp\29.1\bin"
-$elx = "$env:USERPROFILE\.elixir-install\installs\elixir\1.20.5-otp-29\bin"
-$env:PATH = "$otp;$elx;$env:PATH"
+\textbf{Pré-requisitos:} Elixir 1.14+ / Erlang/OTP 25+ e Ruby 3.0+ instalados e no \texttt{PATH}.
 
+\begin{lstlisting}[style=ebnf, caption={Comandos para compilação, testes e transpilação}, label={lst:comandos-execucao}]
 # Compilar
 mix compile
 
-# Testes
+# Testes (72/73 passam; 1 falha esperada: teste que aguardava 'for' não suportado)
 mix test
 
 # Transpilar um arquivo
