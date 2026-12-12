@@ -1,48 +1,119 @@
-# Como construir um transpilador
+# Transpilador Elixir → Ruby
 
-Um transpilador é um compilador cujo *target* é outra linguagem de alto nível. O pipeline canônico:
+Transpilador de um subconjunto de **Elixir** para **Ruby**, implementado em Elixir usando abordagem *recursive descent*.
+
+## Características
+
+- **Linguagem origem**: Elixir (subconjunto funcional)
+- **Linguagem destino**: Ruby 3.0+
+- **Arquitetura**: Lexer → Parser (precedence climbing) → AST → Análise semântica → Codegen
+
+### Suportado
+
+| Categoria | Recursos |
+|-----------|----------|
+| **Variáveis** | Atribuição, pattern matching (`{a, b} = {1, 2}`) |
+| **Funções** | `def`/`defp`, múltiplas cláusulas, parâmetros posicionais, nomeados, valores padrão (`a \\ 1`) |
+| **Controle de fluxo** | `if`/`unless`/`else`, `case`, `cond`, `while` |
+| **Operadores** | Aritméticos, comparação, lógicos (`and`/`or`/`not`), pipe (`|>`) |
+| **Estruturas** | Listas, tuplas, maps, keyword lists, map update (`%{m | a: 1}`) |
+| **Módulos** | `defmodule`, `defmodule Foo.Bar`, `alias` |
+| **Stdlib mapeada** | `Enum`, `List`, `Map`, `String`, `IO`, `Kernel` |
+| **Extras** | Alias estático (`Foo::Bar`), sanitização de palavras reservadas Ruby, diagnósticos com linha/coluna |
+
+## Instalação
+
+```bash
+# Pré-requisitos: Elixir 1.14+, Erlang/OTP 25+, Ruby 3.0+
+git clone https://github.com/GabrielHR0/transpilador_elixir_ruby.git
+cd transpilador_elixir_ruby
+mix deps.get
+mix compile
+```
+
+## Uso
+
+```bash
+# Transpilar arquivo .ex → .rb
+mix transpilar exemplo.ex
+
+# Executar código gerado
+ruby exemplo.rb
+```
+
+### Exemplo
+
+**entrada.ex**
+```elixir
+defmodule Matematica do
+  def fatorial(n) when n <= 1, do: 1
+  def fatorial(n), do: n * fatorial(n - 1)
+
+  def soma(lista), do: Enum.reduce(lista, 0, &(&1 + &2))
+end
+
+i = 0
+while i < 3 do
+  IO.puts("i = #{i}")
+  i = i + 1
+end
+
+IO.puts(Matematica.fatorial(5))
+IO.puts(Matematica.soma([1, 2, 3]))
+```
+
+**Saída (entrada.rb)**
+```ruby
+module Matematica
+  def self.fatorial(n)
+    if n <= 1
+      1
+    else
+      n * fatorial(n - 1)
+    end
+  end
+
+  def self.soma(lista)
+    lista.reduce(0) { |acc, x| acc + x }
+  end
+end
+
+i = 0
+while i < 3
+  puts("i = #{i}")
+  i = i + 1
+end
+
+puts(Matematica.fatorial(5))
+puts(Matematica.soma([1, 2, 3]))
+```
+
+## Testes
+
+```bash
+mix test            # 73 testes
+mix format          # Formatação automática
+mix compile --warnings-as-errors
+```
+
+## Estrutura
 
 ```
-fonte → Lexer → Parser → AST → (análise semântica) → IR → Otimizações → Codegen → destino
-```
-
-## Estágios essenciais
-
-1. **Lexer/Tokenizer** — transforma texto em tokens (`NUMBER`, `IDENT`, `+`, `(`...). Cuide de posição (linha/coluna) para erros.
-2. **Parser** — tokens → AST (Árvore Sintática Abstrata). Pode ser *recursive descent* (manual, simples) ou gerador (ANTLR, PEG, tree-sitter).
-3. **AST** — o coração. Defina nós tipados: `Literal`, `BinaryOp`, `Call`, `If`, `Function`. Imutáveis e com *span* para diagnósticos.
-4. **Análise semântica** — tabela de símbolos, escopos, checagem de tipos, resolução de nomes. É aqui que a maioria dos transpiladores "de brinquedo" falha.
-5. **IR (opcional, recomendada)** — representação intermediária. Para transpiladores simples pode ser uma AST anotada; para casos sérios, algo como três-endereços ou SSA.
-6. **Otimizações (opcional)** — dobramento constante, dead code elimination.
-7. **Codegen** — IR/AST → strings da linguagem alvo. Idealmente via *printer* que também constrói uma AST da linguagem destino (evita concatenação de strings frágil).
-
-## Estrutura de diretórios sugerida
-
-```
-lib/
-  transpilador/
-    token.ex
-    lexer.ex
-    parser.ex
-    ast.ex
-    codegen.ex
-    cli.ex
+lib/transpilador/
+  lexer.ex      # Análise léxica (tokens, números em bases, strings, sigils)
+  ast.ex        # Parser recursive descent + precedence climbing
+  semantico.ex  # Inferência de variáveis, escopos, validação
+  codegen.ex    # Geração Ruby (resolução aliases, mapeamento stdlib)
+  token.ex      # Struct de token
 test/
   lexer_test.exs
-  parser_test.exs
-  fixtures/        # entrada + saída esperada
+  codegen_test.exs
 ```
 
-## Princípios que evitam retrabalho
+## Documentação
 
-- **Visitor pattern** (ou `match`/pattern matching): percorra a AST sem espalhar lógica.
-- **Separe parse de codegen sempre que possível**: um transpilador A→B e A→C compartilham front-end; só o back-end muda.
-- **Diagnósticos ricos** desde o início: `span` em todo nó, mensagens com linha/coluna, recuperação de erro no parser.
-- **Teste por *fixtures***: arquivo `.in` → arquivo `.out` esperado. Golden tests escalam bem.
-- **Nada de regex para parsing de verdade** — só para o lexer, e mesmo assim com cuidado.
-
-## Escolhas práticas
-
-- Linguagens pequenas (ex.: JSON→YAML, DSL→JS): recursive descent manual + AST + printer. ~500 linhas.
-- Linguagens complexas (ex.: TS→JS, Python→JS): front-end robusto (SWC/tree-sitter/Babel) e foque no lowering + codegen.
-- Se o alvo é JS/TS, gerar via **AST de destino + generator** (ex.: `@babel/generator`) em vez de concatenar strings.
+Ver [DOCUMENTACAO.md](DOCUMENTACAO.md) para:
+- Gramática completa (EBNF)
+- Lista detalhada de tokens
+- Arquitetura interna
+- Tabela de cobertura dos requisitos
